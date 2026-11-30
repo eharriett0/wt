@@ -51,6 +51,12 @@ type Window struct {
 	// DocEditsAtCommit, PendingAtCommit), never in its directory, which git
 	// can't enter or reads as the work tree around it.
 	ReadAt string
+	// notOurs: its listed path is not this repository's work tree there
+	// (#257: foreignCheckout, ErrMainElsewhere). It is never the current
+	// window, even when that path resolves to it (round 6: an old path left
+	// as a symlink to a sibling was taken for the sibling, and the window's
+	// collision with it went unreported from there).
+	notOurs bool
 }
 
 // Label is a short human identifier for a window.
@@ -167,7 +173,7 @@ func Scan(c *config.Config) ([]Window, error) {
 			case notOurs != "":
 				// #257: named, nothing of the directory read; its commits at its
 				// head (#256, below), its branch from the unread rule.
-				w.Unread, w.UnreadSome, w.CommitsUnread = notOurs, false, true
+				w.Unread, w.UnreadSome, w.CommitsUnread, w.notOurs = notOurs, false, true, true
 			case terr != nil:
 				markUnread(&w, terr)
 			}
@@ -456,17 +462,21 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 		root = r
 	}
 	for _, w := range ws {
-		if sameWorktree(w.Worktree, root) {
+		if isSelf(w, root) {
 			return
 		}
 	}
 	// Listed in another spelling of this directory (a case-folding volume:
-	// git keeps the case it was given, round 5): the readable entry that IS
-	// this directory is this window. A foreign one (a symlink to here,
-	// round 4) is another window.
+	// git keeps the case it was given, round 5): the entry that IS this
+	// directory is this window, read or not (round 6: a partly unread one
+	// collided with itself), with the claim recorded here (round 6). A
+	// foreign one (a symlink to here, round 4) is another window.
 	for i := range ws {
-		if ws[i].Unread == "" && sameDir(ws[i].Worktree, root) {
+		if !ws[i].notOurs && sameDir(ws[i].Worktree, root) {
 			ws[i].Worktree = root
+			if e, ok := byWorktree[root]; ok {
+				ws[i].Issue, ws[i].Title = e.Issue, e.Title
+			}
 			return
 		}
 	}
@@ -481,9 +491,9 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 	// replaced by this checkout's). A linked worktree moved without `git
 	// worktree move` is listed at the path its admin directory records
 	// (#257 review: that path holding another checkout, it collided with
-	// itself), taken only when nothing at that path can be a work tree (gone,
-	// no directory, or an empty directory left behind: round 3) or it holds
-	// another checkout, and never a locked one (an unmounted volume's empty
+	// itself), taken only when nothing at that path can be a work tree
+	// (noCheckoutAt, rounds 3-5) or it holds another checkout, and never a
+	// locked one (an unmounted volume's empty
 	// mount point; round 2: a copy of a healthy worktree took that
 	// worktree's window; round 4: a copy of one that lost its .git did).
 	// ⚠ Known (#261): when the path this checkout is at is listed as
@@ -504,7 +514,7 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 		}
 		touched, terr := gitx.TouchedFiles(root, c.Base)
 		ws[i].Worktree, ws[i].Touched = root, touched
-		ws[i].Unread, ws[i].UnreadSome, ws[i].CommitsUnread, ws[i].ReadAt = "", false, false, ""
+		ws[i].Unread, ws[i].UnreadSome, ws[i].CommitsUnread, ws[i].ReadAt, ws[i].notOurs = "", false, false, "", false
 		if terr != nil {
 			markUnread(&ws[i], terr)
 		}
@@ -735,7 +745,7 @@ func CheckPaths(ws []Window, currentWorktree string, qs []Query) []Conflict {
 	qs = exactFirst(qs)
 	var out []Conflict
 	for _, w := range ws {
-		if sameWorktree(w.Worktree, currentWorktree) {
+		if isSelf(w, currentWorktree) {
 			continue
 		}
 		seen := map[string]struct{}{}
@@ -963,7 +973,7 @@ func NoBaseNote(base string) string {
 func UnreadWindows(ws []Window, self string) []Window {
 	var out []Window
 	for _, w := range ws {
-		if w.Unread != "" && (self == "" || !sameWorktree(w.Worktree, self)) {
+		if w.Unread != "" && (self == "" || !isSelf(w, self)) {
 			out = append(out, w)
 		}
 	}
@@ -1453,12 +1463,19 @@ func sameWorktree(a, b string) bool {
 	return a == b || realPath(a) == realPath(b)
 }
 
+// isSelf reports whether w is the window at worktree: its path is that
+// worktree's, and it is this repository's work tree there (#257 round 6: an
+// entry whose listed path is a symlink to here is another window).
+func isSelf(w Window, worktree string) bool {
+	return !w.notOurs && sameWorktree(w.Worktree, worktree)
+}
+
 // LabelForWorktree returns the label of the window whose worktree is worktree
 // (symlink-normalized), or "" if none — used to exclude the CURRENT window from
 // cross-window summaries (e.g. the Codex awareness hook, #codex).
 func LabelForWorktree(ws []Window, worktree string) string {
 	for _, w := range ws {
-		if sameWorktree(w.Worktree, worktree) {
+		if isSelf(w, worktree) {
 			return w.Label()
 		}
 	}
@@ -1477,7 +1494,7 @@ type Self struct{ Label, Worktree string }
 // Overlap.Worktrees. Zero Self when no window matches.
 func SelfFor(ws []Window, worktree string) Self {
 	for _, w := range ws {
-		if sameWorktree(w.Worktree, worktree) {
+		if isSelf(w, worktree) {
 			return Self{Label: w.Label(), Worktree: w.Worktree}
 		}
 	}

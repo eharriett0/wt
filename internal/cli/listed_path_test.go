@@ -410,6 +410,13 @@ func TestScan_reusedWorktreePath(t *testing.T) {
 	if _, out := checkFrom(t, moved, "notes.txt"); strings.Contains(out, "← repo [") {
 		t.Errorf("wt check notes.txt inside the moved worktree lists itself:\n%s", out)
 	}
+	// From inside ok, the worktree whose old path is a symlink to ok is
+	// another window: named, its committed line 5 compared (round 6: taken
+	// for ok itself, it was dropped from ok's check, unnamed).
+	writeT(t, at("ok"), "notes.txt", "1\n2\n3\n4\nok 5\n6\n7\n8\n9\n")
+	if _, out := checkFrom(t, at("ok"), "notes.txt"); !strings.Contains(out, "← symsib [") || !strings.Contains(out, "symsib at "+at("symsib")) {
+		t.Errorf("wt check notes.txt inside ok: want symsib named and its line 5 compared:\n%s", out)
+	}
 }
 
 // #257 review: a checkout whose .git is a symlink to a HEALTHY checkout's
@@ -641,11 +648,33 @@ func TestScan_worktreeListedInAnotherCase(t *testing.T) {
 		t.Fatal("precondition: git lists the worktree as it was spelled")
 	}
 	x := filepath.Join(dirs, "Code", "x")
+	// Its claim recorded under this spelling wins over another by branch
+	// (round 6: the rename kept the branch's).
+	writeT(t, filepath.Join(root, ".git"), "wt-active-work.md", "## #7 seven\n- Branch: `x`\n- Worktree: `"+x+"`\n\n## #9 nine\n- Branch: `x`\n- Worktree: `"+filepath.Join(dirs, "q")+"`\n")
 	writeT(t, x, "notes.txt", "a\nX\nc\n")
-	if w, ok := windowAt(scanFrom(t, x), x); !ok || w.Unread != "" || !hasFile(w.Touched, "notes.txt") {
-		t.Errorf("from inside the worktree, its own window: %+v (listed %v), want read as this directory, with its edit", w, ok)
+	if w, ok := windowAt(scanFrom(t, x), x); !ok || w.Unread != "" || w.Issue != "7" || !hasFile(w.Touched, "notes.txt") {
+		t.Errorf("from inside the worktree, its own window: %+v (listed %v), want read as this directory, claim #7, with its edit", w, ok)
 	}
 	if code, out := checkFrom(t, x, "notes.txt"); code != 0 {
 		t.Errorf("wt check notes.txt inside the worktree: exit %d, want 0 (its own edit):\n%s", code, out)
+	}
+	// Partly unread, it is still this window (round 6: only a readable
+	// entry was taken, and a partly unread one collided with itself).
+	if os.Geteuid() != 0 {
+		shut := filepath.Join(x, "shut")
+		if err := os.Mkdir(shut, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeT(t, shut, "s.txt", "s\n")
+		if err := os.Chmod(shut, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(shut, 0o755) })
+		if w, ok := windowAt(scanFrom(t, x), x); !ok || !w.UnreadSome {
+			t.Errorf("from inside the partly unread worktree, its own window: %+v (listed %v), want this directory, partly unread", w, ok)
+		}
+		if code, out := checkFrom(t, x, "notes.txt"); code != 0 {
+			t.Errorf("wt check notes.txt inside the partly unread worktree: exit %d, want 0 (its own edit):\n%s", code, out)
+		}
 	}
 }
