@@ -208,6 +208,7 @@ func Scan(c *config.Config) ([]Window, error) {
 		}(i, p)
 	}
 	wg.Wait()
+	sharedPaths(ws, refs)
 	readOwnEntry(c, ws, refs, byWorktree, byBranch, adminDir, listed)
 	return ws, nil
 }
@@ -346,6 +347,67 @@ func linksBack(gd, p string, listed map[string]bool) bool {
 	return ok && sameDir(wt, p) && (wt == filepath.Clean(p) || !listed[wt])
 }
 
+// sharedPaths settles a path git lists for two windows or more (#257 round
+// 8: a worktree moved onto another's old path and repaired, the main
+// checkout moved onto a deleted worktree's path). Only the window the
+// path's .git leads to (its HEAD's branch, or a detached HEAD's commit) is
+// read there; any other is foreign. Lookups go by path (the at-commit read,
+// self, claims), so a foreign window at a shared path is named with none of
+// its edits compared (#253's rule, as #261): read at its commit, the other
+// window there was graded at that commit.
+func sharedPaths(ws []Window, refs []gitx.WorktreeRef) {
+	at := map[string][]int{}
+	for i := range ws {
+		at[ws[i].Worktree] = append(at[ws[i].Worktree], i)
+	}
+	for p, is := range at {
+		if len(is) < 2 {
+			continue
+		}
+		branch, head := pathOwner(p)
+		for _, i := range is {
+			owns := branch != "" && refs[i].Branch == branch || head != "" && refs[i].Head == head
+			if !ws[i].notOurs && !owns {
+				ws[i].Unread, ws[i].UnreadSome, ws[i].notOurs = "git lists another worktree at its path, and the .git there leads to that one", false, true
+			}
+			if ws[i].notOurs {
+				ws[i].Touched, ws[i].ReadAt, ws[i].CommitsUnread = nil, "", true
+				if refs[i].Branch != "" {
+					ws[i].Branch = refs[i].Branch
+				}
+			}
+		}
+	}
+}
+
+// pathOwner is what the .git at p leads to: the branch its HEAD names, or
+// the commit a detached HEAD is at; both "" when it can't be read.
+func pathOwner(p string) (branch, head string) {
+	gd := filepath.Join(p, ".git")
+	fi, err := os.Stat(gd)
+	if err != nil {
+		return "", ""
+	}
+	if !fi.IsDir() {
+		line, err := firstLine(gd)
+		g, ok := strings.CutPrefix(line, "gitdir:")
+		if err != nil || !ok {
+			return "", ""
+		}
+		if gd = strings.TrimSpace(g); !filepath.IsAbs(gd) {
+			gd = filepath.Join(p, gd)
+		}
+	}
+	line, err := firstLine(filepath.Join(gd, "HEAD"))
+	if err != nil {
+		return "", ""
+	}
+	if b, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok {
+		return b, ""
+	}
+	return "", line
+}
+
 // noCheckoutAt reports whether nothing at p can hold a work tree (#257
 // review rounds 3-5): p is gone or no directory, or a directory without
 // .git holding only hidden names (a moved worktree's old path, left behind
@@ -472,15 +534,17 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 			return
 		}
 	}
-	// #261: this checkout's own path is listed as ANOTHER window's (a
-	// worktree moved onto a sibling's old path). Windows are told apart by
-	// path, so that window's commits would be graded as this checkout's: it
-	// is named, none of its edits compared (#253's rule), and no entry is
-	// taken for this checkout (round 7: two windows at one path read this
-	// checkout's ranges at the other's commit, a false block, and the
-	// per-turn banner dropped a real overlap).
+	// #261: this checkout's own path, spelled as git gives it, is listed as
+	// ANOTHER linked window's (a worktree moved onto a sibling's old path).
+	// Windows are told apart by path, so that window's commits would be
+	// graded as this checkout's: it is named, none of its edits compared
+	// (#253's rule), and no entry is taken for this checkout (round 7: two
+	// windows at one path read this checkout's ranges at the other's commit,
+	// a false block, and the per-turn banner dropped a real overlap). Not the
+	// main entry found elsewhere: from inside it, the holder rule below reads
+	// it (round 8).
 	for i := range ws {
-		if ws[i].notOurs && ws[i].Worktree == root {
+		if ws[i].notOurs && ws[i].Unread != ErrMainElsewhere && ws[i].Worktree == root {
 			ws[i].Touched, ws[i].ReadAt, ws[i].CommitsUnread = nil, "", true
 			return
 		}

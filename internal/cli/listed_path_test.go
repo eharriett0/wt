@@ -211,6 +211,18 @@ func TestScan_symlinkedMainGit(t *testing.T) {
 				}
 			}
 
+			// Every file deleted without git, seen from the checkout itself:
+			// its own window, the deletions its edits, so w's edit of a file
+			// it deleted collides (round 8: named unread to itself, the
+			// banner dropped the overlap).
+			if layout == "unstaged" {
+				if mw, ok := windowAt(scanFrom(t, m), m); !ok || mw.Unread != "" || !hasFile(mw.Touched, "other.txt") {
+					t.Errorf("from the checkout with every file deleted without git, its own window: %+v (listed %v), want read, the deletions its edits", mw, ok)
+				}
+				if code, out := checkFrom(t, m, "other.txt"); code == 0 {
+					t.Errorf("wt check other.txt from the checkout that deleted it: exit 0, want w's edit to collide:\n%s", out)
+				}
+			}
 			if layout != "real" && layout != "symlinked" {
 				return
 			}
@@ -734,5 +746,97 @@ func TestScan_movedOntoSiblingsOldPath(t *testing.T) {
 	}
 	if code, out := checkFrom(t, root, "notes.txt"); code == 0 {
 		t.Errorf("wt check notes.txt from the main checkout: exit 0, want x's line 5 to collide:\n%s", out)
+	}
+	// Repaired from inside, as git advises: git now lists x AND y at that
+	// path. Only y, whom the .git there leads to, is read there; x is
+	// named with none of its edits compared, never read as y's files, and y
+	// is listed once (round 8: x was hidden from every window).
+	gitT(t, x, "worktree", "repair")
+	if !listedAs(t, root, x) {
+		t.Fatal("precondition: git lists the path")
+	}
+	ws = scanFrom(t, root)
+	var xs, ys []collide.Window
+	for _, w := range ws {
+		switch w.Branch {
+		case "x":
+			xs = append(xs, w)
+		case "y":
+			ys = append(ys, w)
+		}
+	}
+	if len(xs) != 1 || xs[0].Unread == "" || xs[0].ReadAt != "" || len(xs[0].Touched) != 0 {
+		t.Errorf("after the repair, from the main checkout, x: %+v, want one window, named, none of its edits compared", xs)
+	}
+	if len(ys) != 1 || ys[0].Unread != "" || !hasFile(ys[0].Touched, "notes.txt") {
+		t.Errorf("after the repair, from the main checkout, y: %+v, want one window, read, with its edit", ys)
+	}
+	if _, out := checkFrom(t, root, "notes.txt"); !strings.Contains(out, "x at "+x) && !strings.Contains(out, "window x could not be read") {
+		t.Errorf("after the repair, wt check notes.txt from the main checkout: want x named:\n%s", out)
+	}
+}
+
+// #257 round 8: git lists the main checkout and a worktree at one path
+// (the worktree's directory deleted by hand, the main checkout moved
+// there). The worktree is named with none of its edits compared; the main
+// checkout is read there, in place, never at the worktree's commit (keyed
+// by path, main's line 5 edit was graded at it and read "low"). Control:
+// the same edits read HIGH.
+func TestScan_twoWindowsListedAtOnePath(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WT_SKIP_COLLISION", "")
+	base := realDir(t, t.TempDir())
+	m, a, w := filepath.Join(base, "m"), filepath.Join(base, "A"), filepath.Join(base, "w")
+	if err := os.Mkdir(m, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, m, "init", "-q", "-b", "main")
+	gitT(t, m, "config", "user.email", "t@t.test")
+	gitT(t, m, "config", "user.name", "t")
+	writeT(t, m, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	gitT(t, m, "add", "-A")
+	gitT(t, m, "commit", "-qm", "base")
+	gitT(t, m, "worktree", "add", "-q", "-b", "z", a, "main")
+	writeT(t, a, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\nz 9\n")
+	gitT(t, a, "commit", "-qam", "z")
+	gitT(t, m, "worktree", "add", "-q", "-b", "w", w, "main")
+	if err := os.RemoveAll(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(m, a); err != nil {
+		t.Fatal(err)
+	}
+	// What `git worktree repair` would write for w (it exits 1 here, on z's
+	// entry, whose path now holds a .git directory).
+	writeT(t, w, ".git", "gitdir: "+filepath.Join(a, ".git", "worktrees", "w")+"\n")
+	if !listedAs(t, w, a) {
+		t.Fatal("precondition: git lists the moved main checkout")
+	}
+	writeT(t, a, "notes.txt", "1\n2\n3\n4\nmain 5\n6\n7\n8\n9\n")
+	writeT(t, w, "notes.txt", "1\n2\n3\n4\nw 5\n6\n7\n8\n9\n")
+	ws := scanFrom(t, w)
+	seen := 0
+	for _, x := range ws {
+		if x.Worktree == a {
+			seen++
+		}
+		switch {
+		case x.Worktree != a:
+		case x.Branch == "main":
+			if x.Unread != "" || x.ReadAt != "" || !hasFile(x.Touched, "notes.txt") {
+				t.Errorf("the main checkout at the shared path: %+v, want read in place, with its edit", x)
+			}
+		case x.Branch == "z":
+			if x.Unread == "" || x.ReadAt != "" || len(x.Touched) != 0 {
+				t.Errorf("worktree z at the shared path: %+v, want named, none of its edits compared", x)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("windows listed at the shared path: %d, want main and z: %+v", seen, ws)
+	}
+	if code, out := checkFrom(t, w, "notes.txt"); code == 0 {
+		t.Errorf("wt check notes.txt from w: exit 0, want main's line 5 to collide:\n%s", out)
 	}
 }

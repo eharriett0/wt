@@ -32,11 +32,16 @@ type sessionNote func(worktree string) string
 func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
 	var once sync.Once
 	var by map[string][]peers.Peer
-	notOurs := map[string]bool{}
+	notOurs, ours := map[string]bool{}, map[string]bool{}
 	for _, w := range ws {
 		if w.NotOurs() {
 			notOurs[w.Worktree] = true
+		} else {
+			ours[w.Worktree] = true // a path git lists for two windows (round 8)
 		}
+	}
+	for p := range ours {
+		delete(notOurs, p)
 	}
 	return func(wt string) string {
 		if wt == "" || notOurs[wt] {
