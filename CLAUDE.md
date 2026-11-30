@@ -126,12 +126,15 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   gitfile (git reads only a regular file of at most 1 MiB, and the stat
   rejects anything else: a FIFO hung every hook, #257 review; `firstLine`
   also opens non-blocking, for a file swapped after the stat), a gitfile
-  pointing outside `<common>/worktrees` (compared with `os.SameFile`, so a
-  symlinked, relative, slash-ended or differently cased spelling is ours),
-  or one pointing to an admin dir whose `gitdir` file records another path
-  (`linksBack`, the back-link `git worktree repair` checks: another worktree
-  of THIS repository moved onto the path, or a `.git` symlinked to a
-  sibling's admin dir, read as that sibling). `ErrMainElsewhere`,
+  pointing outside `<common>/worktrees` (compared with `os.SameFile` after
+  resolving the gitfile's target, so a symlinked, relative, slash-ended or
+  differently cased spelling is ours, and so is a gitfile naming a symlink
+  to its admin dir: round 4), or one pointing to an admin dir whose
+  `gitdir` file records another path (`linksBack`, the back-link `git
+  worktree repair` checks: another worktree of THIS repository moved onto
+  the path, or a `.git` symlinked to a sibling's admin dir, read as that
+  sibling), or records ANOTHER listed worktree even when this path resolves
+  to it (round 4: an old path left as a symlink to a sibling). `ErrMainElsewhere`,
   `mainElsewhere`, the main entry: its directory holds `.git`, only hidden
   names besides it (a visible file returns before any git call; a
   repository whose top level is all hidden names, or whose head is empty,
@@ -159,10 +162,14 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   replaced); for a linked worktree moved without `git worktree move`, the
   entry at the path its admin dir records (`adminWorktree`; #257 review: the
   old path holding another checkout, it collided with itself), only when
-  that path has no `.git` (gone, or an empty directory: round 3) or is
-  foreign (round 2: a `cp -R` copy of a healthy worktree took the
-  original's window). The entry taken gets this checkout's branch and
-  claim (round 3: a gone one had neither). ⚠ Known (#261): a worktree moved
+  nothing there can be a work tree (`noCheckoutAt`: gone, no directory, or
+  an empty directory: rounds 3-4) or it is foreign, and never a LOCKED one
+  (an unmounted volume's empty mount point). A directory with files and no
+  `.git` is another window's (#255): round 2's `cp -R` copy of a healthy
+  worktree, and round 4's copy of one that then lost its `.git`, took the
+  original's window. The entry taken gets this checkout's branch (round 3:
+  a gone one had none) and keeps the claim Scan found by its listed path,
+  else takes the one by branch (round 4: the branch's overrode it). ⚠ Known (#261): a worktree moved
   onto a SIBLING's old path is listed there as the sibling, and from inside
   it that entry is taken for this window, as before #257: windows are told
   apart by path. ⚠ Known: a
