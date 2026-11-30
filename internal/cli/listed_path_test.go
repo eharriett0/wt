@@ -142,9 +142,9 @@ func TestScan_symlinkedMainGit(t *testing.T) {
 				t.Fatalf("precondition: git lists the main checkout at %s", mainAt)
 			}
 			switch layout {
-			case "deleted":
-				for _, f := range []string{"notes.txt", "other.txt"} {
-					if err := os.Remove(filepath.Join(m, f)); err != nil {
+			case "deleted": // every visible name, the tracked .gitignore left
+				for _, f := range []string{"notes.txt", "other.txt", "sub"} {
+					if err := os.RemoveAll(filepath.Join(m, f)); err != nil {
 						t.Fatal(err)
 					}
 				}
