@@ -17,9 +17,11 @@ import (
 )
 
 // #258: the note about a window wt could not read names the live session
-// working there, on every surface that names the window: wt can't see that
-// window's edits, so the session there is the one to ask. Window wb loses its
-// .git link (unread); a session is live in wb, this one in wa. With no
+// working there: wt can't see that window's edits, so the session there is
+// the one to ask. Window wb loses its .git link (unread); a session is live
+// in wb, this one in wa. Every surface names it, but the edit hooks only
+// when they read the listing for a collision anyway (owner pane: every edit
+// paying it while a window stays unread cost ~0.2s an edit). With no
 // session credited to wb the note is unchanged, and with wb readable no
 // surface runs the listing.
 func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
@@ -153,9 +155,14 @@ func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
 	if err := os.Remove(filepath.Join(wb, ".git")); err != nil {
 		t.Fatal(err)
 	}
+	editHooks := map[string]bool{"claude-edit": true, "codex-edit": true}
 	named1 := observe(t)
 	for name, out := range named1 {
 		switch {
+		case editHooks[name]: // no collision: named as before, no listing
+			if !strings.Contains(out, "window wb could not be read") || strings.Contains(out, "live:") {
+				t.Errorf("%s with no collision: want wb named unread, no session:\n%s", name, out)
+			}
 		case jsonSurfaces[name]:
 			if l := liveIn(name, out); len(l) != 1 || l[0].Name != "api-worker" || l[0].Status != "idle" || l[0].Session != "s-b" {
 				t.Errorf("%s: wb's live sessions %+v, want api-worker (idle, s-b)", name, l)
@@ -171,6 +178,37 @@ func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
 	if st := named1["status"]; !strings.Contains(st, "⚠ UNREAD: ") || !strings.Contains(st, "its uncommitted edits are not compared "+named) {
 		t.Errorf("wt status's UNREAD line doesn't name wb's live session:\n%s", st)
 	}
+	// The edit hooks with no collision run no listing.
+	t.Chdir(wa)
+	for name, payload := range map[string][]byte{"claude-edit": claude, "codex-edit": codex} {
+		hook := hookCodexEdit
+		if name == "claude-edit" {
+			hook = hookClaudeEdit
+		}
+		peers.Reset()
+		before := ran()
+		runHookCapture(t, hook, string(payload))
+		if n := ran() - before; n != 0 {
+			t.Errorf("%s with no collision ran the listing %d time(s), want none", name, n)
+		}
+	}
+	// With a collision the edit hooks read the listing anyway, and name wb's
+	// session too: wc edits wa's line 5.
+	wc := filepath.Join(base, "wc")
+	gitT(t, root, "worktree", "add", "-q", "-b", "wc", wc, "main")
+	writeT(t, wc, "notes.txt", "1\n2\n3\n4\nC 5\n6\n7\n8\n9\n")
+	t.Chdir(wa)
+	for name, payload := range map[string][]byte{"claude-edit": claude, "codex-edit": codex} {
+		hook := hookCodexEdit
+		if name == "claude-edit" {
+			hook = hookClaudeEdit
+		}
+		peers.Reset()
+		if out := runHookCapture(t, hook, string(payload)); !strings.Contains(out, "wb "+named) {
+			t.Errorf("%s with a collision doesn't name wb's live session:\n%s", name, out)
+		}
+	}
+	gitT(t, root, "worktree", "remove", "--force", wc)
 
 	// No session in wb: the note is as before.
 	listing(false)

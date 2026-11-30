@@ -737,14 +737,18 @@ func hookCodexEdit(r io.Reader) int {
 			anyConfirmed = anyConfirmed || g.confirmed
 		}
 	}
-	note := worktreeSessionNotes(c, ws)
+	// An unread window's session is named only with a collision, whose
+	// listing is read anyway (#258, owner pane; as the Claude hook).
+	unreadLive := sessionNote(nil)
 	if len(high) > 0 { // #250: name the live sessions in the other windows
+		note := worktreeSessionNotes(c, ws)
 		for i := range high {
 			high[i].entry.liveNote = note(high[i].entry.otherWorktree)
 		}
+		unreadLive = note
 	}
 	out, has := codexEditDecision(high, os.Getenv("WT_CODEX_HOOK_BLOCK") == "1" && anyConfirmed)
-	if out, has = withUnreadNote(out, has, unreadNote(ws, root, note)); has { // #253, #258
+	if out, has = withUnreadNote(out, has, unreadNote(ws, root, unreadLive)); has { // #253, #258
 		fmt.Println(out)
 	}
 	return 0

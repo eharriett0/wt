@@ -716,9 +716,14 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   names one does so through `collide.UnreadNoteWith(unread, note)` (the cli's
   `unreadNote`; `UnreadNote` is it with no lookup): `wt status` (the note,
   the `UNREAD` line, `--blocking`), `wt check` (text, `--blocking`, the #93
-  refusal), MCP `wt_check`'s refusal, both edit hooks, the per-turn context,
-  and pre-push and pre-commit through `hooks.UnreadLive` (set by the cli's
-  `init`: the hooks package can't reach the listing). The JSON carries
+  refusal), MCP `wt_check`'s refusal, the per-turn context, and pre-push and
+  pre-commit through `hooks.UnreadLive` (set by the cli's `init`: the hooks
+  package can't reach the listing). ⚠ **Both edit hooks name it only with a
+  collision** (owner pane, #258 review): they read the listing for one
+  anyway; otherwise their unread note stays unnamed. A window can stay
+  unread for days (an unmounted volume, a #255 entry), each hook is a new
+  process (the listing's 10s memo doesn't carry), so every edit paid
+  ~0.2s, and the per-turn context names the session each prompt. The JSON carries
   `live` (`LiveSession`: session, name, status) on `unread_windows` and on
   an unread status window (`worktreeSessions`, the lookup
   `worktreeSessionNotes` renders; `nameUnreadLive`). The lookup is asked

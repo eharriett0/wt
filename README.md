@@ -339,13 +339,15 @@ session is running on this machine:
   that is where the session was started.
   This session is never named, and a session with no recent record in the
   repository is named on no collision.
-- **A window wt could not read** names the live sessions working there, on
-  every surface that names the window (`wt status`, `wt check`, MCP, both edit
-  hooks, the per-turn hook, pre-push and pre-commit): `window wb (live:
-  \`api-worker\`, idle; coordinate with SendMessage) could not be read (…)`.
-  wt can't see that window's edits, so its session is the one that knows
-  them. The JSON lists them as `live` (`session`, `name`, `status`) on the
-  unread window. The listing is read only when a window is unread.
+- **A window wt could not read** names the live sessions working there
+  (`wt status`, `wt check`, MCP, the per-turn hook, pre-push and pre-commit):
+  `window wb (live: \`api-worker\`, idle; coordinate with SendMessage) could
+  not be read (…)`. wt can't see that window's edits, so its session is the
+  one that knows them. The JSON lists them as `live` (`session`, `name`,
+  `status`) on the unread window. The listing is read only when a window is
+  unread, and the edit hooks name the session only when they show a
+  collision (they read the listing for it anyway): a window can stay unread
+  for days, and every edit would pay the listing.
 - **An announcement or hold** (`inbox`, the per-turn hook, `merge-pr`'s hold
   gate, the status banner) names the live session that placed it, by its
   session id: `(live as \`api-worker\`, idle: ask it with SendMessage)`. A
