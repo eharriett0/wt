@@ -551,7 +551,7 @@ func TestScan_movedWorktreeReadsItself(t *testing.T) {
 	offlineGH(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WT_SKIP_COLLISION", "")
-	for _, old := range []string{"gone", "empty", "file"} {
+	for _, old := range []string{"gone", "empty", "file", "branch"} {
 		t.Run(old, func(t *testing.T) {
 			root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
 			gitT(t, root, "init", "-q", "-b", "main")
@@ -566,7 +566,11 @@ func TestScan_movedWorktreeReadsItself(t *testing.T) {
 			gitT(t, n, "commit", "-qam", "n")
 			// Two claims on the branch: the one by the listed path wins, as
 			// in Scan (round 4: the branch's overrode it).
-			writeT(t, filepath.Join(root, ".git"), "wt-active-work.md", "## #7 seven\n- Branch: `n`\n- Worktree: `"+n+"`\n\n## #9 nine\n- Branch: `n`\n- Worktree: `"+filepath.Join(dirs, "q")+"`\n")
+			claims, want := "## #7 seven\n- Branch: `n`\n- Worktree: `"+n+"`\n\n## #9 nine\n- Branch: `n`\n- Worktree: `"+filepath.Join(dirs, "q")+"`\n", "7"
+			if old == "branch" { // gone, claimed by branch only: the claim comes from this checkout's branch
+				claims, want = "## #5 five\n- Branch: `n`\n", "5"
+			}
+			writeT(t, filepath.Join(root, ".git"), "wt-active-work.md", claims)
 			if err := os.Rename(n, moved); err != nil {
 				t.Fatal(err)
 			}
@@ -583,8 +587,8 @@ func TestScan_movedWorktreeReadsItself(t *testing.T) {
 			if _, ok := windowAt(ws, n); ok {
 				t.Errorf("from the moved worktree, a window is still listed at its old path: %+v", ws)
 			}
-			if w, ok := windowAt(ws, moved); !ok || w.Unread != "" || w.ReadAt != "" || w.Branch != "n" || w.Issue != "7" || !hasFile(w.Touched, "notes.txt") {
-				t.Errorf("from the moved worktree, its own window: %+v (listed %v), want read by its work tree, branch n, claim #7, with its edit", w, ok)
+			if w, ok := windowAt(ws, moved); !ok || w.Unread != "" || w.ReadAt != "" || w.Branch != "n" || w.Issue != want || !hasFile(w.Touched, "notes.txt") {
+				t.Errorf("from the moved worktree, its own window: %+v (listed %v), want read by its work tree, branch n, claim #%s, with its edit", w, ok, want)
 			}
 			if code, out := checkFrom(t, moved, "notes.txt"); code != 0 {
 				t.Errorf("wt check notes.txt inside the moved worktree: exit %d, want 0 (its own edit):\n%s", code, out)
