@@ -710,7 +710,24 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `labelForContext`, merge-pr's hold gate and its stale-hold warning, the
   status banner), by the record's raw session id ("live as `api-worker`,
   idle: ask it with SendMessage"): the one case a directory can't settle,
-  two sessions in one checkout; (3) **`other_sessions`** (`coord.NameLive`:
+  two sessions in one checkout; (3) **an unread window (#258)**: wt can't
+  see its edits, so the session there is the one to ask. Every surface that
+  names one does so through `collide.UnreadNoteWith(unread, note)` (the cli's
+  `unreadNote`; `UnreadNote` is it with no lookup): `wt status` (the note,
+  the `UNREAD` line, `--blocking`), `wt check` (text, `--blocking`, the #93
+  refusal), MCP `wt_check`'s refusal, both edit hooks, the per-turn context,
+  and pre-push and pre-commit through `hooks.UnreadLive` (set by the cli's
+  `init`: the hooks package can't reach the listing). The JSON carries
+  `live` (`LiveSession`: session, name, status) on `unread_windows` and on
+  an unread status window (`worktreeSessions`, the lookup
+  `worktreeSessionNotes` renders; `nameUnreadLive`). The lookup is asked
+  only for an unread window, so a command with none runs no `claude`, and
+  each command builds ONE lookup, so a command with a collision too reads
+  the log once (the listing is memoized anyway). Pinned by
+  `TestUnreadWindow_namesItsLiveSession` (a fake `claude`: every surface,
+  this session never; no session in the window leaves the note unchanged;
+  a readable window runs no listing) and `TestUnreadNoteWith`;
+  (4) **`other_sessions`** (`coord.NameLive`:
   `status --json`, doctor, MCP; the `wt status` banner too, round 4)
   carries `name`/`status`, and `SharedCheckoutWarning` names a live latest
   session as live `name` in place of its id, cut to what line 1's 160 runes
