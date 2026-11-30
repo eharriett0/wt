@@ -208,7 +208,7 @@ func Scan(c *config.Config) ([]Window, error) {
 		}(i, p)
 	}
 	wg.Wait()
-	sharedPaths(ws, refs, byBranch)
+	sharedPaths(ws, refs, byWorktree, byBranch)
 	readOwnEntry(c, ws, refs, byWorktree, byBranch, adminDir, listed)
 	return ws, nil
 }
@@ -355,34 +355,60 @@ func linksBack(gd, p string, listed map[string]bool) bool {
 // foreign. Lookups go by path (the at-commit read, self), so a foreign
 // window at a shared path is named with none of its edits compared (#253's
 // rule, as #261): read at its commit, the other window there was graded at
-// that commit. A path that is gone holds nothing to settle (round 9), and
-// claims there go by branch (round 9: both took the path's).
-func sharedPaths(ws []Window, refs []gitx.WorktreeRef, byBranch map[string]activework.Entry) {
+// that commit. A path with no .git (gone, or an empty mount point) leads
+// nowhere and git is never run there (rounds 9-10); only, read at their own
+// heads, two windows there would be graded at one commit, so then none is.
+// Claims there go by branch (round 9: both took the path's); the path's own
+// claim goes to the window on its branch, or, recorded on no branch, to the
+// one read there (round 10).
+func sharedPaths(ws []Window, refs []gitx.WorktreeRef, byWorktree, byBranch map[string]activework.Entry) {
 	at := map[string][]int{}
 	for i := range ws {
 		at[ws[i].Worktree] = append(at[ws[i].Worktree], i)
 	}
 	for p, is := range at {
-		if len(is) < 2 || gone(p) {
+		if len(is) < 2 {
 			continue
 		}
-		branch, head := gitx.HeadAt(p)
-		read := false
-		for _, i := range is {
-			owns := branch != "" && refs[i].Branch == branch || head != "" && refs[i].Branch == "" && refs[i].Head == head
-			if !ws[i].notOurs && (!owns || read) {
-				ws[i].Unread, ws[i].UnreadSome, ws[i].notOurs = "git lists another worktree at its path, and the .git there leads to that one", false, true
-			}
-			if !ws[i].notOurs {
-				read = true
-			} else {
-				ws[i].Touched, ws[i].ReadAt, ws[i].CommitsUnread = nil, "", true
-				if refs[i].Branch != "" {
-					ws[i].Branch = refs[i].Branch
+		readHere := -1
+		if gone(filepath.Join(p, ".git")) {
+			var atCommit []int
+			for _, i := range is {
+				if ws[i].ReadAt != "" {
+					atCommit = append(atCommit, i)
 				}
 			}
+			if len(atCommit) > 1 {
+				for _, i := range atCommit {
+					ws[i].Touched, ws[i].ReadAt, ws[i].CommitsUnread = nil, "", true
+				}
+			}
+		} else {
+			branch, head := gitx.HeadAt(p)
+			for _, i := range is {
+				owns := branch != "" && refs[i].Branch == branch || head != "" && refs[i].Branch == "" && refs[i].Head == head
+				if !ws[i].notOurs && (!owns || readHere >= 0) {
+					ws[i].Unread, ws[i].UnreadSome, ws[i].notOurs = "git lists another worktree at its path, and the .git there leads to that one", false, true
+				}
+				if !ws[i].notOurs {
+					readHere = i
+				} else {
+					ws[i].Touched, ws[i].ReadAt, ws[i].CommitsUnread = nil, "", true
+					if refs[i].Branch != "" {
+						ws[i].Branch = refs[i].Branch
+					}
+				}
+			}
+		}
+		pathClaim, claimed := byWorktree[p]
+		noBranch := pathClaim.Branch == "" || pathClaim.Branch == "HEAD"
+		for _, i := range is {
+			b := refs[i].Branch
 			ws[i].Issue, ws[i].Title = "", ""
-			if e, ok := byBranch[refs[i].Branch]; ok && refs[i].Branch != "" {
+			switch e, ok := byBranch[b]; {
+			case claimed && !noBranch && pathClaim.Branch == b, claimed && noBranch && i == readHere:
+				ws[i].Issue, ws[i].Title = pathClaim.Issue, pathClaim.Title
+			case ok && b != "":
 				ws[i].Issue, ws[i].Title = e.Issue, e.Title
 			}
 		}
@@ -556,10 +582,12 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 	// worktree move` is listed at the path its admin directory records
 	// (#257 review: that path holding another checkout, it collided with
 	// itself), taken only when nothing at that path can be a work tree
-	// (noCheckoutAt, rounds 3-5) or it holds another checkout, and never a
-	// locked one (an unmounted volume's empty
-	// mount point; round 2: a copy of a healthy worktree took that
-	// worktree's window; round 4: a copy of one that lost its .git did).
+	// (noCheckoutAt, rounds 3-5) or it holds another checkout, never a
+	// locked one (an unmounted volume's empty mount point; round 2: a copy
+	// of a healthy worktree took that worktree's window; round 4: a copy of
+	// one that lost its .git did), and never the main entry: an admin
+	// record names a linked worktree (round 10: the main checkout moved
+	// onto a worktree's old path was taken from inside that worktree).
 	// ⚠ Known (#261): when the path this checkout is at is listed as
 	// ANOTHER worktree's (one moved onto a sibling's old path), that window
 	// is named above with none of its edits compared; windows are told
@@ -573,7 +601,7 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 		switch {
 		case sameWorktree(ws[i].Worktree, gitDir):
 		case holder != "" && ws[i].Unread == ErrMainElsewhere && sameWorktree(ws[i].Worktree, holder):
-		case recorded != "" && sameWorktree(ws[i].Worktree, recorded) && !refs[i].Locked && (noCheckoutAt(ws[i].Worktree) || ws[i].notOurs || foreignCheckout(ws[i].Worktree, adminDir, listed) != ""):
+		case i > 0 && recorded != "" && sameWorktree(ws[i].Worktree, recorded) && !refs[i].Locked && (noCheckoutAt(ws[i].Worktree) || ws[i].notOurs || foreignCheckout(ws[i].Worktree, adminDir, listed) != ""):
 		default:
 			continue
 		}

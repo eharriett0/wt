@@ -162,8 +162,8 @@ same way: named, their commits compared, never the other checkout's files
 (one git lists at the same path as another window is named with none of
 its edits compared, since wt tells windows apart by path; #261).
 From inside such a checkout, it reads itself (a worktree moved by hand,
-when its old path is gone or left with no files but hidden ones such as a
-`.DS_Store`; never a locked one, whose
+when its old path is gone, holds another checkout, or is left with no
+files but hidden ones such as a `.DS_Store`; never a locked one, whose
 old path can't be told from an unmounted volume's). The main checkout is
 recognized only while that directory holds nothing but `.git` and hidden
 files the repository doesn't track (a `.DS_Store`); with any other file

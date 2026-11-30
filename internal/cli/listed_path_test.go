@@ -793,6 +793,19 @@ func TestScan_movedOntoSiblingsOldPath(t *testing.T) {
 		if strings.Contains(w.Unread, "git lists another worktree at its path") {
 			t.Errorf("the shared path gone, a window is still named for it: %+v", w)
 		}
+		if w.Branch == "y" && w.Issue == "11" {
+			t.Errorf("the shared path gone, y took x's claim: %+v", w)
+		}
+	}
+	// An empty directory there (a mount point) leads nowhere either: no git
+	// runs there, and no window is named for a .git it doesn't hold (round 10).
+	if err := os.Mkdir(x, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range scanFrom(t, root) {
+		if strings.Contains(w.Unread, "git lists another worktree at its path") {
+			t.Errorf("an empty directory at the shared path, a window is named for it: %+v", w)
+		}
 	}
 }
 
@@ -904,6 +917,9 @@ func TestScan_sharedPathDetachedOwner(t *testing.T) {
 	}
 	gitT(t, x, "worktree", "repair")
 	writeT(t, x, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\ny 9\n")
+	// A claim recorded at the path on no branch is the detached window's,
+	// the one read there (round 10: it lost the claim).
+	writeT(t, filepath.Join(root, ".git"), "wt-active-work.md", "## #12 twelve\n- Branch: `HEAD`\n- Worktree: `"+x+"`\n")
 	var read, named int
 	for _, w := range scanFrom(t, root) {
 		if w.Worktree != x {
@@ -911,11 +927,71 @@ func TestScan_sharedPathDetachedOwner(t *testing.T) {
 		}
 		if w.Unread == "" {
 			read++
+			if w.Issue != "12" {
+				t.Errorf("the window read at the shared path: %+v, want its claim #12", w)
+			}
 		} else if w.Branch == "x" && len(w.Touched) == 0 {
 			named++
+			if w.Issue != "" {
+				t.Errorf("x, named at the shared path: %+v, want no claim", w)
+			}
 		}
 	}
 	if read != 1 || named != 1 {
 		t.Errorf("windows at the shared path: %d read, %d x named, want one of each", read, named)
+	}
+}
+
+// #257 round 10: the main checkout moved onto a worktree's old path, its old
+// path left as a symlink to it (so the worktree's gitfile still works): git
+// lists main and z there. From z's new place, z reads itself and main stays
+// main (the admin record took main's entry for z, and a real overlap with
+// main read clear).
+func TestScan_mainMovedOntoWorktreePath(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WT_SKIP_COLLISION", "")
+	base := realDir(t, t.TempDir())
+	m, a := filepath.Join(base, "m"), filepath.Join(base, "A")
+	if err := os.Mkdir(m, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, m, "init", "-q", "-b", "main")
+	gitT(t, m, "config", "user.email", "t@t.test")
+	gitT(t, m, "config", "user.name", "t")
+	writeT(t, m, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	gitT(t, m, "add", "-A")
+	gitT(t, m, "commit", "-qm", "base")
+	gitT(t, m, "worktree", "add", "-q", "-b", "z", a, "main")
+	z := a + "2"
+	if err := os.Rename(a, z); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(m, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(a, m); err != nil {
+		t.Fatal(err)
+	}
+	writeT(t, a, "notes.txt", "1\n2\n3\n4\nmain 5\n6\n7\n8\n9\n")
+	writeT(t, z, "notes.txt", "1\n2\n3\n4\nz 5\n6\n7\n8\n9\n")
+	ws := scanFrom(t, z)
+	if w, ok := windowAt(ws, z); !ok || w.Unread != "" || w.Branch != "z" {
+		t.Errorf("from z's new place, its own window: %+v (listed %v), want read as itself", w, ok)
+	}
+	mains := 0
+	for _, w := range ws {
+		if w.Branch == "main" {
+			mains++
+			if w.Unread != "" || !hasFile(w.Touched, "notes.txt") {
+				t.Errorf("from z's new place, the main checkout: %+v, want read, with its edit", w)
+			}
+		}
+	}
+	if mains != 1 {
+		t.Errorf("from z's new place, main windows: %d, want 1: %+v", mains, ws)
+	}
+	if code, out := checkFrom(t, z, "notes.txt"); code == 0 {
+		t.Errorf("wt check notes.txt from z's new place: exit 0, want main's line 5 to collide:\n%s", out)
 	}
 }
