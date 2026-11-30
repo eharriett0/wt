@@ -202,3 +202,72 @@ func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
 		t.Errorf("no window unread and no collision, the listing ran %d time(s), want none", n)
 	}
 }
+
+// #258 review: git lists the main checkout and worktree z at one path (z's
+// directory deleted, the main checkout moved there), and z is unread there
+// with its path another checkout's. A session working at that path works in
+// the main checkout: never named for z, in the note or the JSON.
+func TestUnreadWindow_notOursNamesNoSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake claude is a shell script")
+	}
+	hermeticGitT(t)
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	for _, k := range []string{"WT_SKIP_COLLISION", "WT_SESSION", "CODEX_SESSION_ID", "WT_WINDOW", "CLAUDE_CODE_EXECPATH", "WT_PEERS"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-self")
+	base := realDir(t, t.TempDir())
+	m, a, w := filepath.Join(base, "m"), filepath.Join(base, "A"), filepath.Join(base, "w")
+	if err := os.Mkdir(m, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, m, "init", "-q", "-b", "main")
+	gitT(t, m, "config", "user.email", "t@t.test")
+	gitT(t, m, "config", "user.name", "t")
+	writeT(t, m, "notes.txt", "1\n2\n3\n")
+	writeT(t, m, "other.txt", "x\n")
+	gitT(t, m, "add", "-A")
+	gitT(t, m, "commit", "-qm", "base")
+	gitT(t, m, "worktree", "add", "-q", "-b", "z", a, "main")
+	gitT(t, m, "worktree", "add", "-q", "-b", "w", w, "main")
+	if err := os.RemoveAll(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(m, a); err != nil {
+		t.Fatal(err)
+	}
+	writeT(t, w, ".git", "gitdir: "+filepath.Join(a, ".git", "worktrees", "w")+"\n")
+	bin := t.TempDir()
+	b, _ := json.Marshal([]map[string]any{{"sessionId": "s-main", "name": "main-worker", "status": "idle", "pid": 11, "cwd": base}})
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\ncat <<'EOF'\n"+string(b)+"\nEOF\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	origTimeout := peers.Timeout
+	peers.Timeout = 30 * time.Second
+	t.Cleanup(func() { peers.Timeout = origTimeout })
+	if err := coord.Append(filepath.Join(os.Getenv("HOME"), ".wt", "coordination", filepath.Base(a)+".jsonl"),
+		coord.Record{ID: "p1", Kind: coord.KindPresence, Window: realPath(a), Session: "s-main", Repo: "repo", TS: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(w)
+	peers.Reset()
+	out, errOut := captureOutputForTest(t, func() { cmdCheck([]string{"other.txt"}) })
+	if !strings.Contains(out+errOut, "window z could not be read") || strings.Contains(out+errOut, "main-worker") {
+		t.Errorf("wt check: want z named unread with no session (main-worker works in the main checkout):\n%s%s", out, errOut)
+	}
+	for _, args := range [][]string{{"--json", "other.txt"}, nil} {
+		peers.Reset()
+		var js string
+		if args == nil {
+			js, _ = captureOutputForTest(t, func() { cmdStatus([]string{"--json"}) })
+		} else {
+			js, _ = captureOutputForTest(t, func() { cmdCheck(args) })
+		}
+		if strings.Contains(js, "main-worker") {
+			t.Errorf("JSON (%v) names main-worker for z:\n%s", args, js)
+		}
+	}
+}

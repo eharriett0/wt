@@ -646,7 +646,7 @@ func unreadWindowsPayload(ws []collide.Window, find func(worktree string) []peer
 	var out []UnreadWindow
 	for _, w := range ws {
 		u := UnreadWindow{Window: w.Label(), Worktree: w.Worktree, Error: w.Unread, NotCompared: collide.NotCompared(w)}
-		if find != nil {
+		if find != nil && !w.NotOurs() { // its path is another checkout's (#258 review)
 			u.Live = liveSessions(find(w.Worktree))
 		}
 		out = append(out, u)
@@ -980,7 +980,7 @@ func buildStatusPayload(ws []collide.Window, graded []StatusOverlap, benignCount
 // in order; find is asked only for an unread one. Pure given find.
 func nameUnreadLive(p *StatusPayload, ws []collide.Window, find func(worktree string) []peers.Peer) {
 	for i, w := range ws {
-		if w.Unread != "" && i < len(p.Windows) {
+		if w.Unread != "" && !w.NotOurs() && i < len(p.Windows) { // #258 review
 			p.Windows[i].Live = liveSessions(find(w.Worktree))
 		}
 	}

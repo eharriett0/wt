@@ -979,7 +979,11 @@ func statusReport(c *config.Config, asJSON, blocking bool) int {
 		fmt.Println(line)
 		fmt.Println("   " + ui.Dim(w.Worktree))
 		if w.Unread != "" { // #253: never "(no changes)"
-			fmt.Println("   " + ui.Yellow("⚠ UNREAD: "+w.Unread+": "+collide.UnreadScope(w)+note(w.Worktree)))
+			live := ""
+			if !w.NotOurs() { // its path is another checkout's (#258 review)
+				live = note(w.Worktree)
+			}
+			fmt.Println("   " + ui.Yellow("⚠ UNREAD: "+w.Unread+": "+collide.UnreadScope(w)+live))
 		}
 		if len(w.Touched) == 0 {
 			if w.Unread == "" {

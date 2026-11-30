@@ -73,6 +73,13 @@ func TestUnreadNoteWith(t *testing.T) {
 	if got, want := UnreadNoteWith([]Window{wc}, live), UnreadNote([]Window{wc}); got != want {
 		t.Errorf("no session in wc: %q, want UnreadNote's %q", got, want)
 	}
+	// A window whose listed path is another checkout's (#257) is never asked:
+	// the session at that path works there (#258 review).
+	asked = nil
+	foreign := Window{Worktree: "/r/wb", Branch: "z", Unread: "its .git is a directory, not a link into this repository", notOurs: true}
+	if got := UnreadNoteWith([]Window{foreign}, live); strings.Contains(got, "live:") || len(asked) != 0 {
+		t.Errorf("a window listed at another checkout's path: %q, asked %v; want no session, nothing asked", got, asked)
+	}
 }
 
 func TestUnreadNote(t *testing.T) {
