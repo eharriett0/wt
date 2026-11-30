@@ -124,10 +124,10 @@ func Scan(c *config.Config) ([]Window, error) {
 			case noLink:
 				// #255: a linked worktree whose directory is there without its
 				// .git file (deleted, or an unmounted volume's empty mount
-				// point; locked or not, round 7): whatever git status read
-				// there (the work tree around it, which may itself be partly
-				// unread) or failed on is not this window's. Named by its own
-				// branch, nothing of it read.
+				// point; locked or not, round 7). git is never run there (it
+				// would read the work tree around it, which may itself be
+				// partly unread); named by its own branch, nothing of it read
+				// in its directory (its commits: #256, below).
 				w.Branch, w.Touched = refs[i].Branch, nil
 				w.Unread, w.UnreadSome, w.CommitsUnread = ErrNoGitLink, false, true
 			case terr != nil:
@@ -147,8 +147,8 @@ func Scan(c *config.Config) ([]Window, error) {
 					w.Touched, w.CommitsUnread, w.ReadAt = files, false, refs[i].Head
 				}
 			}
-			// Claims by the window's own branch: for a #255 entry, br is the
-			// enclosing work tree's (#254 review, round 6).
+			// Claims by the window's own branch, which for a window git
+			// couldn't read comes from git worktree list (#254 round 6, #259).
 			if e, ok := byWorktree[p]; ok {
 				w.Issue, w.Title = e.Issue, e.Title
 			} else if e, ok := byBranch[w.Branch]; ok {

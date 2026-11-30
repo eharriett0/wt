@@ -532,9 +532,19 @@ func TestScan_worktreeStates(t *testing.T) {
 	broken := filepath.Join(dirs, "broken")
 	gitT(t, root, "worktree", "add", "-q", "-b", "brokenlink", broken, "main")
 	writeT(t, broken, ".git", "gitdir: "+filepath.Join(dirs, "no-such-gitdir")+"\n")
+	// And one whose head can't be read either (its branch at a missing
+	// object): still its own branch, so its claim and PR (#259 round 3).
+	deadEnd := filepath.Join(dirs, "deadend")
+	gitT(t, root, "worktree", "add", "-q", "-b", "deadend", deadEnd, "main")
+	writeT(t, deadEnd, ".git", "gitdir: "+filepath.Join(dirs, "no-such-gitdir-2")+"\n")
+	t.Setenv("GIT_DEFAULT_REF_FORMAT", "files")
+	writeT(t, filepath.Join(root, ".git", "refs", "heads"), "deadend", strings.Repeat("1", 40)+"\n")
 	ws = scan(t, root)
 	if w, ok := at(ws, broken); !ok || w.Unread == "" || w.Branch != "brokenlink" || w.ReadAt == "" {
 		t.Errorf("checkout with a broken .git link: %+v (listed %v), want unread, its own branch, read at its head", w, ok)
+	}
+	if w, ok := at(ws, deadEnd); !ok || w.Unread == "" || w.Branch != "deadend" || w.ReadAt != "" || collide.NotCompared(w) != "all" {
+		t.Errorf("broken .git link, head a missing object: %+v (listed %v), want unread, its own branch, nothing read", w, ok)
 	}
 
 	// A worktree moved without `git worktree repair`: git lists it at its old
