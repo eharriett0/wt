@@ -113,6 +113,12 @@ func Scan(c *config.Config) ([]Window, error) {
 			adminDir = d
 		}
 	}
+	// Every listed path, so an admin dir recording ANOTHER listed worktree
+	// is told from one recording this path (#257 review round 4).
+	listed := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		listed[filepath.Clean(p)] = true
+	}
 	sem := make(chan struct{}, scanWorkers())
 	var wg sync.WaitGroup
 	for i, p := range paths {
@@ -134,7 +140,7 @@ func Scan(c *config.Config) ([]Window, error) {
 			switch {
 			case noLink || gone(p) || refs[i].Bare:
 			case i > 0:
-				notOurs = foreignCheckout(p, adminDir)
+				notOurs = foreignCheckout(p, adminDir, listed)
 			case mainElsewhere(p, refs[i].Head):
 				notOurs = ErrMainElsewhere
 			}
@@ -190,7 +196,7 @@ func Scan(c *config.Config) ([]Window, error) {
 		}(i, p)
 	}
 	wg.Wait()
-	readOwnEntry(c, ws, byWorktree, byBranch, adminDir)
+	readOwnEntry(c, ws, refs, byWorktree, byBranch, adminDir, listed)
 	return ws, nil
 }
 
@@ -213,9 +219,10 @@ const ErrMainElsewhere = "its directory holds the repository's .git but none of 
 // adminDir (this repository's worktrees admin directory, compared as a
 // directory, not by spelling), or one pointing to an admin directory that
 // records another path (another worktree of this repository at the path,
-// #257 review). "" when it links back, or when it can't tell (adminDir
-// unknown, the file unreadable: git then reads it as before).
-func foreignCheckout(p, adminDir string) string {
+// #257 review; listed holds every path git lists). "" when it links back, or
+// when it can't tell (adminDir unknown, the file unreadable: git then reads
+// it as before).
+func foreignCheckout(p, adminDir string, listed map[string]bool) string {
 	if adminDir == "" {
 		return ""
 	}
@@ -232,7 +239,7 @@ func foreignCheckout(p, adminDir string) string {
 		switch {
 		case !sameDir(filepath.Dir(gd), adminDir):
 			return "its .git is a directory, not a link into this repository"
-		case !linksBack(gd, p):
+		case !linksBack(gd, p, listed):
 			return "its .git is " + gd + ", another worktree's admin directory"
 		}
 		return ""
@@ -251,10 +258,13 @@ func foreignCheckout(p, adminDir string) string {
 	if !filepath.IsAbs(gd) {
 		gd = filepath.Join(p, gd)
 	}
+	// A gitfile naming a symlink to its admin dir is ours, as git reads it
+	// (round 4: only the link's parent was compared).
+	gd = realPath(gd)
 	switch {
 	case !sameDir(filepath.Dir(gd), adminDir):
 		return "its .git points to " + gd + ", not into this repository's worktrees"
-	case !linksBack(gd, p):
+	case !linksBack(gd, p, listed):
 		return "its .git points to " + gd + ", another worktree's admin directory"
 	}
 	return ""
@@ -303,10 +313,31 @@ func adminWorktree(gd string) (string, bool) {
 
 // linksBack reports whether the admin directory gd records p as its work
 // tree, the back-link `git worktree repair` checks (#257 review: a .git
-// pointing into a sibling's admin directory read as that sibling).
-func linksBack(gd, p string) bool {
+// pointing into a sibling's admin directory read as that sibling). A record
+// naming ANOTHER listed worktree is that worktree's, even when p resolves to
+// it (round 4: an old path left as a symlink to a sibling read as the
+// sibling).
+func linksBack(gd, p string, listed map[string]bool) bool {
 	wt, ok := adminWorktree(gd)
-	return ok && sameDir(wt, p)
+	return ok && sameDir(wt, p) && (wt == filepath.Clean(p) || !listed[wt])
+}
+
+// noCheckoutAt reports whether nothing at p can hold a work tree (#257
+// review rounds 3-4): p is gone or no directory, or an empty directory (a
+// moved worktree's old path, left behind). A directory with files and no
+// .git is another window's (#255), never taken for this one.
+func noCheckoutAt(p string) bool {
+	fi, err := os.Stat(p)
+	switch {
+	case errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		return true
+	case err != nil:
+		return false
+	case !fi.IsDir():
+		return true
+	}
+	es, err := os.ReadDir(p)
+	return err == nil && len(es) == 0
 }
 
 // sameDir reports whether a and b name one existing directory, however each
@@ -393,7 +424,7 @@ func gone(path string) bool {
 // only when no window is listed at this work tree's root (c.Root, which
 // config.Load read). From another window the entry stays as listed: git
 // does not say where that work tree is.
-func readOwnEntry(c *config.Config, ws []Window, byWorktree, byBranch map[string]activework.Entry, adminDir string) {
+func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWorktree, byBranch map[string]activework.Entry, adminDir string, listed map[string]bool) {
 	root := c.Root
 	if root == "" {
 		r, err := gitx.RepoRoot()
@@ -418,9 +449,11 @@ func readOwnEntry(c *config.Config, ws []Window, byWorktree, byBranch map[string
 	// replaced by this checkout's). A linked worktree moved without `git
 	// worktree move` is listed at the path its admin directory records
 	// (#257 review: that path holding another checkout, it collided with
-	// itself), taken only when that path is gone, has no .git, or holds
-	// another checkout (round 2: a copy of a healthy worktree took that
-	// worktree's window; round 3: an empty directory left at the old path).
+	// itself), taken only when nothing at that path can be a work tree (gone,
+	// no directory, or an empty directory left behind: round 3) or it holds
+	// another checkout, and never a locked one (an unmounted volume's empty
+	// mount point; round 2: a copy of a healthy worktree took that
+	// worktree's window; round 4: a copy of one that lost its .git did).
 	// ⚠ Known (#261): when the path this checkout is at is listed as
 	// ANOTHER worktree's (one moved onto a sibling's old path), that entry
 	// is taken for this one, as before #257; windows are told apart by path.
@@ -433,7 +466,7 @@ func readOwnEntry(c *config.Config, ws []Window, byWorktree, byBranch map[string
 		switch {
 		case sameWorktree(ws[i].Worktree, gitDir):
 		case holder != "" && ws[i].Unread == ErrMainElsewhere && sameWorktree(ws[i].Worktree, holder):
-		case recorded != "" && sameWorktree(ws[i].Worktree, recorded) && (gone(filepath.Join(ws[i].Worktree, ".git")) || foreignCheckout(ws[i].Worktree, adminDir) != ""):
+		case recorded != "" && sameWorktree(ws[i].Worktree, recorded) && !refs[i].Locked && (noCheckoutAt(ws[i].Worktree) || foreignCheckout(ws[i].Worktree, adminDir, listed) != ""):
 		default:
 			continue
 		}
@@ -443,14 +476,16 @@ func readOwnEntry(c *config.Config, ws []Window, byWorktree, byBranch map[string
 		if terr != nil {
 			markUnread(&ws[i], terr)
 		}
-		// Its branch and claim are this checkout's (round 3: an entry
-		// whose listed path is gone had neither).
+		// Its branch is this checkout's (round 3: an entry whose listed
+		// path is gone had none). Its claim: by this work tree, else the
+		// one Scan found by the listed path, else by branch (round 4: the
+		// branch's overrode the listed path's).
 		if br, err := gitx.CurrentBranchIn(root); err == nil {
 			ws[i].Branch = br
 		}
 		if e, ok := byWorktree[root]; ok {
 			ws[i].Issue, ws[i].Title = e.Issue, e.Title
-		} else if e, ok := byBranch[ws[i].Branch]; ok {
+		} else if e, ok := byBranch[ws[i].Branch]; ok && ws[i].Issue == "" {
 			ws[i].Issue, ws[i].Title = e.Issue, e.Title
 		}
 		return
