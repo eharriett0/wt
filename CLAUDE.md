@@ -120,17 +120,35 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   calls that prunable too). A `.git` that exists but is no link into this
   repository (a symlink loop, a directory, no gitfile) is caught by #257's
   `foreignCheckout`, below. ⚠ **A listed path that is not this repository's work tree (#257)**
-  is unread and read at its head the same way (`foreignCheckout`: a linked
-  worktree whose `.git` is a directory, a symlink loop, no gitfile, or a
-  gitfile pointing outside `<common>/worktrees`, read from the file, no git
-  call; `ErrMainElsewhere`, `mainElsewhere`: a main entry holding `.git` and none
-  of its commit's top-level files, only hidden names besides `.git` (so a
-  checkout with a visible file costs no git call), and no sparse checkout,
-  which is how git lists a checkout whose `.git` is a symlink). From inside such a checkout `readOwnEntry` also
-  matches the resolved git dir's parent and reads itself. ⚠ Known: a
+  is unread and read at its head the same way. `foreignCheckout`, a linked
+  entry, reads `<dir>/.git` with no git call: a directory (unless it is a
+  symlink to its own admin dir, which git reads as ours), a symlink loop, no
+  gitfile (git reads only a regular file of at most 1 MiB; `firstLine` opens
+  it non-blocking, since a FIFO hung every hook, #257 review), a gitfile
+  pointing outside `<common>/worktrees` (compared with `os.SameFile`, so a
+  symlinked, relative, slash-ended or differently cased spelling is ours),
+  or one pointing to an admin dir whose `gitdir` file records another path
+  (`linksBack`, the back-link `git worktree repair` checks: another worktree
+  of THIS repository moved onto the path, or a `.git` symlinked to a
+  sibling's admin dir, read as that sibling). `ErrMainElsewhere`,
+  `mainElsewhere`, the main entry: its directory holds `.git`, only hidden
+  names besides it (a visible file returns before any git call; a
+  repository whose top level is all hidden names, or whose head is empty,
+  pays one `ls-tree` a Scan), none of its head's top-level names, while its
+  index still lists some (`gitx.IndexHolds`: a staged `git rm -r .` is the
+  window's own edit, #257 review) and it is no sparse checkout. That is how
+  git lists a checkout whose `.git` is a symlink. ⚠ Every file deleted
+  WITHOUT git reads the same and is named unread (git records nothing that
+  tells them apart): the deletion is not compared, named, never blocking
+  (#253's rule). From inside such a checkout, `readOwnEntry` reads itself:
+  for a symlinked `.git`, the entry at the resolved git dir's parent, only
+  when Scan found it `ErrMainElsewhere` (a HEALTHY checkout there is another
+  one whose `.git` this one's symlink shares, #257 review: its edits were
+  replaced); for a linked worktree moved without `git worktree move`, the
+  entry at the path its admin dir records (`adminWorktree`; #257 review: the
+  old path holding another checkout, it collided with itself). ⚠ Known: a
   directory holding a symlinked `.git` AND an old copy of the files reads as
-  a clean main window from elsewhere; git records nothing that tells them
-  apart. `statusMissed` counts a `<path>: <text>` line only when
+  that copy from elsewhere; git records nothing that tells them apart. `statusMissed` counts a `<path>: <text>` line only when
   that path's first component exists in the window or in a submodule
   `.gitmodules` lists (`pathInWindow`; git prints them relative to the work
   tree or that submodule, run with LC_ALL=C; never under `.git`, where a

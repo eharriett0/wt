@@ -1515,6 +1515,18 @@ func TopLevelNames(rev string) ([]string, error) {
 	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), nil
 }
 
+// IndexHolds reports whether the index of the work tree at dir lists any of
+// names (top-level paths, read literally), the directory's contents included
+// (#257 review). false when it can't be read.
+func IndexHolds(dir string, names []string) bool {
+	args := []string{"ls-files", "-z", "--cached", "--"}
+	for _, n := range names {
+		args = append(args, literalPath(n))
+	}
+	out, err := runRaw(dir, args...)
+	return err == nil && out != ""
+}
+
 // SparseCheckout reports whether the work tree at dir is a sparse checkout,
 // whose files may all be left out on purpose (#257).
 func SparseCheckout(dir string) bool {
