@@ -247,6 +247,23 @@ func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
 		}
 	}
 
+	// The log unreadable, the listing fine: unknown too (#258 round 3).
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(logPath, 0); err != nil {
+			t.Fatal(err)
+		}
+		for name, out := range observe(t) {
+			if jsonSurfaces[name] {
+				if l, unknown := liveIn(name, out); len(l) != 0 || !unknown {
+					t.Errorf("log unreadable, %s: wb's live sessions %+v (unknown %v), want none, unknown", name, l, unknown)
+				}
+			}
+		}
+		if err := os.Chmod(logPath, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// The listing off: no session named, and the JSON says it is unknown,
 	// never "nobody there" (#258 review).
 	t.Setenv("WT_PEERS", "0")
@@ -344,6 +361,101 @@ func TestUnreadWindow_notOursNamesNoSession(t *testing.T) {
 		}
 		if strings.Contains(js, "main-worker") {
 			t.Errorf("JSON (%v) names main-worker for z:\n%s", args, js)
+		}
+		// Whose session works there is unknown, never "nobody there"
+		// (#258 round 3).
+		var v struct {
+			Windows       []StatusWindow `json:"windows"`
+			UnreadWindows []UnreadWindow `json:"unread_windows"`
+		}
+		if err := json.Unmarshal([]byte(js), &v); err != nil {
+			t.Fatalf("JSON (%v): %v\n%s", args, err, js)
+		}
+		unknown := false
+		for _, w := range v.Windows {
+			if w.Branch == "z" {
+				unknown = w.LiveUnknown
+			}
+		}
+		for _, w := range v.UnreadWindows {
+			if w.Window == "z" {
+				unknown = w.LiveUnknown
+			}
+		}
+		if !unknown {
+			t.Errorf("JSON (%v): z has no live_unknown:\n%s", args, js)
+		}
+	}
+}
+
+// #258 round 3: git lists worktrees x and y at one path that has no .git
+// (y's admin record pointed at x's path, both checkouts gone but x's empty
+// directory). Both are unread there, and whose session works at that path
+// can't be told: no session is named for either, and the JSON says unknown.
+func TestUnreadWindow_sharedPathNamesNoSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake claude is a shell script")
+	}
+	hermeticGitT(t)
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	for _, k := range []string{"WT_SKIP_COLLISION", "WT_SESSION", "CODEX_SESSION_ID", "WT_WINDOW", "CLAUDE_CODE_EXECPATH", "WT_PEERS"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-self")
+	root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	gitT(t, root, "init", "-q", "-b", "main")
+	gitT(t, root, "config", "user.email", "t@t.test")
+	gitT(t, root, "config", "user.name", "t")
+	writeT(t, root, "notes.txt", "1\n2\n3\n")
+	gitT(t, root, "add", "-A")
+	gitT(t, root, "commit", "-qm", "base")
+	x, y := filepath.Join(dirs, "x"), filepath.Join(dirs, "y")
+	for _, n := range []string{"x", "y"} {
+		gitT(t, root, "worktree", "add", "-q", "-b", n, filepath.Join(dirs, n), "main")
+	}
+	writeT(t, filepath.Join(root, ".git", "worktrees", "y"), "gitdir", filepath.Join(x, ".git")+"\n")
+	if err := os.RemoveAll(y); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(x, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	b, _ := json.Marshal([]map[string]any{{"sessionId": "s-x", "name": "x-worker", "status": "idle", "pid": 11, "cwd": dirs}})
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\ncat <<'EOF'\n"+string(b)+"\nEOF\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	origTimeout := peers.Timeout
+	peers.Timeout = 30 * time.Second
+	t.Cleanup(func() { peers.Timeout = origTimeout })
+	if err := coord.Append(filepath.Join(os.Getenv("HOME"), ".wt", "coordination", filepath.Base(root)+".jsonl"),
+		coord.Record{ID: "p1", Kind: coord.KindPresence, Window: realPath(x), Session: "s-x", Repo: "repo", TS: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	if !listedAs(t, root, x) {
+		t.Fatal("precondition: git lists the shared path")
+	}
+	t.Chdir(root)
+	peers.Reset()
+	if out, errOut := captureOutputForTest(t, func() { cmdStatus(nil) }); strings.Contains(out+errOut, "x-worker") || !strings.Contains(out+errOut, "could not be read") {
+		t.Errorf("wt status: want x and y named unread, no session:\n%s%s", out, errOut)
+	}
+	peers.Reset()
+	js, _ := captureOutputForTest(t, func() { cmdCheck([]string{"--json", "notes.txt"}) })
+	var v struct {
+		UnreadWindows []UnreadWindow `json:"unread_windows"`
+	}
+	if err := json.Unmarshal([]byte(js), &v); err != nil {
+		t.Fatalf("check --json: %v\n%s", err, js)
+	}
+	if len(v.UnreadWindows) != 2 {
+		t.Fatalf("check --json: %d unread windows, want x and y:\n%s", len(v.UnreadWindows), js)
+	}
+	for _, w := range v.UnreadWindows {
+		if len(w.Live) != 0 || !w.LiveUnknown {
+			t.Errorf("check --json, %s at the shared path: live %+v (unknown %v), want none, unknown", w.Window, w.Live, w.LiveUnknown)
 		}
 	}
 }

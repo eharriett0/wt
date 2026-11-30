@@ -41,8 +41,9 @@ func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
 // window (#258), to show. A window of ws whose listed path is not this
 // repository's work tree gets none: its path may resolve to another
 // window's, whose sessions aren't its (#257 round 7). known is false when
-// the listing or the log could not be read (or WT_PEERS=0): none found is
-// then unknown, never "nobody there" (#258 review).
+// the listing or the log could not be read (or WT_PEERS=0), or when two
+// windows share a path none of them was read at: none found is then unknown,
+// never "nobody there" (#258 review).
 func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree string) (ps []peers.Peer, known bool) {
 	var once sync.Once
 	var by map[string][]peers.Peer
@@ -58,9 +59,22 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 	for p := range ours {
 		delete(notOurs, p)
 	}
+	// A path git lists for two windows or more where none was read (no .git
+	// there): whose session works there can't be told, so it is unknown
+	// (#258 round 3: one session was named for both).
+	listed, readAt := map[string]int{}, map[string]bool{}
+	for _, w := range ws {
+		listed[w.Worktree]++
+		if w.Unread == "" {
+			readAt[w.Worktree] = true
+		}
+	}
 	return func(wt string) ([]peers.Peer, bool) {
 		if wt == "" || notOurs[wt] {
 			return nil, true
+		}
+		if listed[wt] > 1 && !readAt[wt] {
+			return nil, false
 		}
 		once.Do(func() {
 			live, ok := livePeers()

@@ -619,8 +619,10 @@ type UnreadWindow struct {
 	// too), collide.NotCompared (#254 review).
 	NotCompared string `json:"not_compared"`
 	// Live: the live sessions working there (#258), the ones to ask.
-	// LiveUnknown: the session listing could not be read, so no Live is
-	// unknown, not "nobody there" (#258 review).
+	// LiveUnknown: wt can't say who works there: the session listing or the
+	// coordination log could not be read (or WT_PEERS=0), or the window's
+	// path is another checkout's or shared by windows none was read at. No
+	// Live is then unknown, never "nobody there" (#258 review).
 	Live        []LiveSession `json:"live,omitempty"`
 	LiveUnknown bool          `json:"live_unknown,omitempty"`
 }
@@ -649,7 +651,11 @@ func unreadWindowsPayload(ws []collide.Window, find func(worktree string) ([]pee
 	var out []UnreadWindow
 	for _, w := range ws {
 		u := UnreadWindow{Window: w.Label(), Worktree: w.Worktree, Error: w.Unread, NotCompared: collide.NotCompared(w)}
-		if find != nil && !w.NotOurs() { // its path is another checkout's (#258 review)
+		switch {
+		case find == nil:
+		case w.NotOurs(): // its path is another checkout's: whose session is unknown (#258 review)
+			u.LiveUnknown = true
+		default:
 			ps, known := find(w.Worktree)
 			u.Live, u.LiveUnknown = liveSessions(ps), !known
 		}
@@ -943,7 +949,7 @@ type StatusWindow struct {
 	Unread      string `json:"unread,omitempty"`
 	NotCompared string `json:"not_compared,omitempty"`
 	// Live: for an unread window, the live sessions working there (#258);
-	// LiveUnknown: the listing could not be read (#258 review).
+	// LiveUnknown: wt can't say who works there (UnreadWindow.LiveUnknown).
 	Live        []LiveSession `json:"live,omitempty"`
 	LiveUnknown bool          `json:"live_unknown,omitempty"`
 }
@@ -986,7 +992,11 @@ func buildStatusPayload(ws []collide.Window, graded []StatusOverlap, benignCount
 // in order; find is asked only for an unread one. Pure given find.
 func nameUnreadLive(p *StatusPayload, ws []collide.Window, find func(worktree string) ([]peers.Peer, bool)) {
 	for i, w := range ws {
-		if w.Unread != "" && !w.NotOurs() && i < len(p.Windows) { // #258 review
+		switch {
+		case w.Unread == "" || i >= len(p.Windows):
+		case w.NotOurs(): // its path is another checkout's (#258 review)
+			p.Windows[i].LiveUnknown = true
+		default:
 			ps, known := find(w.Worktree)
 			p.Windows[i].Live, p.Windows[i].LiveUnknown = liveSessions(ps), !known
 		}

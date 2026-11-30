@@ -733,8 +733,12 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   the log once (the listing is memoized anyway); `wt status` and `wt check`
   read it a second time when a window is unread (their banners and
   `other_sessions` read it too). The JSON says `live_unknown` when the
-  listing or the log could not be read (or `WT_PEERS=0`): no `live` is then
-  unknown, never "nobody there" (#258 review, as `sessions_unread`). Besides
+  listing or the log could not be read (or `WT_PEERS=0`), and when wt can't
+  tell whose session works at the window's path (`NotOurs`, or a path two
+  windows share that none was read at, round 3): no `live` is then unknown,
+  never "nobody there" (#258 review, as `sessions_unread`). Status's
+  `UNREAD` line calls the note function itself, with the same `NotOurs`
+  guard. Besides
   this session's ids, the listed session that is wt's PARENT process is never
   named (`os.Getppid()`): `wt mcp` reads its env once, at spawn, so after a
   /clear, or with no id passed, it named its own client (#258 review; only
@@ -743,7 +747,8 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   review). Pinned by
   `TestUnreadWindow_namesItsLiveSession` (a fake `claude`: every surface,
   this session never; no session in the window leaves the note unchanged;
-  a readable window runs no listing) and `TestUnreadNoteWith`;
+  a readable window runs no listing), `TestUnreadWindow_notOursNamesNoSession`
+  and `TestUnreadNoteWith`;
   (4) **`other_sessions`** (`coord.NameLive`:
   `status --json`, doctor, MCP; the `wt status` banner too, round 4)
   carries `name`/`status`, and `SharedCheckoutWarning` names a live latest
