@@ -204,7 +204,12 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `.git` (gone, an empty mount point) runs no git and names no window; two
   windows read at their heads there would be graded at one commit, so then
   none is (round 10). The path's own claim goes to the window on its
-  branch, or, recorded on no branch, to the one read there (round 10).
+  branch, or, recorded on no branch, to a detached window there (the one
+  read there if detached; rounds 10-11). A window named there takes its
+  branch from git's listing, HEAD when detached (round 11: a detached one
+  kept the owner's). Of two entries at a moved worktree's recorded path,
+  `readOwnEntry` takes the one on this checkout's branch (round 11: the
+  first was taken, a sibling's entry and claim).
   `readOwnEntry`'s recorded match never takes the main entry: an admin
   record names a linked worktree (round 10: the main checkout moved onto a
   worktree's old path was taken from inside that worktree, and a real
