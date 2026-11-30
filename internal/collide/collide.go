@@ -239,6 +239,8 @@ func foreignCheckout(p, adminDir string, listed map[string]bool) string {
 		switch {
 		case !sameDir(filepath.Dir(gd), adminDir):
 			return "its .git is a directory, not a link into this repository"
+		case !isAdminDir(gd):
+			return "its .git is " + gd + ", no worktree admin directory of this repository"
 		case !linksBack(gd, p, listed):
 			return "its .git is " + gd + ", another worktree's admin directory"
 		}
@@ -264,10 +266,20 @@ func foreignCheckout(p, adminDir string, listed map[string]bool) string {
 	switch {
 	case !sameDir(filepath.Dir(gd), adminDir):
 		return "its .git points to " + gd + ", not into this repository's worktrees"
+	case !isAdminDir(gd):
+		return "its .git points to " + gd + ", no worktree admin directory of this repository"
 	case !linksBack(gd, p, listed):
 		return "its .git points to " + gd + ", another worktree's admin directory"
 	}
 	return ""
+}
+
+// isAdminDir reports whether gd is a worktree admin directory: one that
+// records its work tree (round 5: a path inside <common>/worktrees that
+// doesn't exist, or a file there, was named another worktree's).
+func isAdminDir(gd string) bool {
+	_, ok := adminWorktree(gd)
+	return ok
 }
 
 // maxGitfile is the largest gitfile git reads (READ_GITFILE_ERR_TOO_LARGE).
@@ -323,9 +335,11 @@ func linksBack(gd, p string, listed map[string]bool) bool {
 }
 
 // noCheckoutAt reports whether nothing at p can hold a work tree (#257
-// review rounds 3-4): p is gone or no directory, or an empty directory (a
-// moved worktree's old path, left behind). A directory with files and no
-// .git is another window's (#255), never taken for this one.
+// review rounds 3-5): p is gone or no directory, or a directory without
+// .git holding only hidden names (a moved worktree's old path, left behind
+// with a .DS_Store, as mainElsewhere reads one), or one that can't be listed
+// and has no .git (round 5: mode 0111). A directory with a visible file and
+// no .git is another window's (#255), never taken for this one.
 func noCheckoutAt(p string) bool {
 	fi, err := os.Stat(p)
 	switch {
@@ -337,7 +351,15 @@ func noCheckoutAt(p string) bool {
 		return true
 	}
 	es, err := os.ReadDir(p)
-	return err == nil && len(es) == 0
+	if err != nil {
+		return gone(filepath.Join(p, ".git"))
+	}
+	for _, e := range es {
+		if n := e.Name(); n == ".git" || !strings.HasPrefix(n, ".") {
+			return false
+		}
+	}
+	return true
 }
 
 // sameDir reports whether a and b name one existing directory, however each
@@ -435,6 +457,16 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 	}
 	for _, w := range ws {
 		if sameWorktree(w.Worktree, root) {
+			return
+		}
+	}
+	// Listed in another spelling of this directory (a case-folding volume:
+	// git keeps the case it was given, round 5): the readable entry that IS
+	// this directory is this window. A foreign one (a symlink to here,
+	// round 4) is another window.
+	for i := range ws {
+		if ws[i].Unread == "" && sameDir(ws[i].Worktree, root) {
+			ws[i].Worktree = root
 			return
 		}
 	}

@@ -159,7 +159,9 @@ quiets it). A worktree whose recorded directory now holds another checkout
 this one), and a main checkout git lists by the directory holding its
 `.git` while the checkout is elsewhere (a symlinked `.git`), are read the
 same way: named, their commits compared, never the other checkout's files.
-From inside such a checkout, it reads itself. The main checkout is
+From inside such a checkout, it reads itself (a worktree moved by hand,
+when its old path is gone or left without files; never a locked one, whose
+old path can't be told from an unmounted volume's). The main checkout is
 recognized only while that directory holds nothing but `.git` and hidden
 files the repository doesn't track (a `.DS_Store`); with any other file
 there, it reads as before, every file deleted. A main checkout whose files

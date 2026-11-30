@@ -262,7 +262,7 @@ func TestScan_reusedWorktreePath(t *testing.T) {
 		gitT(t, d, "commit", "-qm", "base")
 	}
 	at := func(n string) string { return filepath.Join(dirs, n) }
-	for _, n := range []string{"ok", "selflink", "relative", "aliased", "cased", "slash", "adminlink", "repo", "linked", "garbage", "loop", "sibdot", "swapped", "symsib", "intruder"} {
+	for _, n := range []string{"ok", "selflink", "relative", "aliased", "cased", "slash", "adminlink", "repo", "linked", "garbage", "loop", "sibdot", "swapped", "symsib", "nonadmin", "intruder"} {
 		gitT(t, root, "worktree", "add", "-q", "-b", n, at(n), "main")
 	}
 	writeT(t, at("ok"), "ok.txt", "ok's edit\n")
@@ -309,10 +309,10 @@ func TestScan_reusedWorktreePath(t *testing.T) {
 	writeT(t, at("cased"), "cased.txt", "cased's edit\n")
 	// Each reused path's worktree committed line 5 of notes.txt, then moved
 	// (sibdot stays, its .git then pointed at ok's admin directory).
-	for _, n := range []string{"repo", "linked", "garbage", "loop", "sibdot", "swapped", "symsib"} {
+	for _, n := range []string{"repo", "linked", "garbage", "loop", "sibdot", "swapped", "symsib", "nonadmin"} {
 		writeT(t, at(n), "notes.txt", "1\n2\n3\n4\n"+n+" 5\n6\n7\n8\n9\n")
 		gitT(t, at(n), "commit", "-qam", n)
-		if n == "sibdot" {
+		if n == "sibdot" || n == "nonadmin" {
 			continue
 		}
 		if err := os.Rename(at(n), at(n+"-moved")); err != nil {
@@ -329,6 +329,8 @@ func TestScan_reusedWorktreePath(t *testing.T) {
 	if err := os.Symlink(at("ok"), at("symsib")); err != nil {
 		t.Fatal(err)
 	}
+	// A gitfile into <common>/worktrees naming no admin dir (round 5).
+	writeT(t, at("nonadmin"), ".git", "gitdir: "+filepath.Join(root, ".git", "worktrees", "no-such-admin")+"\n")
 	writeT(t, at("intruder"), "theirs.txt", "the intruding worktree's file\n")
 	if err := os.Rename(at("intruder"), at("swapped")); err != nil {
 		t.Fatal(err)
@@ -350,7 +352,7 @@ func TestScan_reusedWorktreePath(t *testing.T) {
 	if err := os.Symlink(".git", filepath.Join(at("loop"), ".git")); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"repo", "linked", "garbage", "loop", "sibdot", "swapped", "symsib"} {
+	for _, n := range []string{"repo", "linked", "garbage", "loop", "sibdot", "swapped", "symsib", "nonadmin"} {
 		if !listedAs(t, root, at(n)) {
 			t.Fatalf("precondition: git lists worktree %s at its old path", n)
 		}
@@ -366,13 +368,14 @@ func TestScan_reusedWorktreePath(t *testing.T) {
 		}
 	}
 	for n, why := range map[string]string{
-		"repo":    "its .git is a directory",
-		"linked":  "not into this repository's worktrees",
-		"garbage": "no gitfile",
-		"loop":    "symlink loop",
-		"sibdot":  "another worktree's admin directory",
-		"swapped": "another worktree's admin directory",
-		"symsib":  "another worktree's admin directory",
+		"repo":     "its .git is a directory",
+		"linked":   "not into this repository's worktrees",
+		"garbage":  "no gitfile",
+		"loop":     "symlink loop",
+		"sibdot":   "another worktree's admin directory",
+		"swapped":  "another worktree's admin directory",
+		"symsib":   "another worktree's admin directory",
+		"nonadmin": "no worktree admin directory",
 	} {
 		w, ok := windowAt(ws, at(n))
 		if !ok || !strings.Contains(w.Unread, why) || w.Branch != n || w.ReadAt == "" || hasFile(w.Touched, "theirs.txt") || hasFile(w.Touched, "ok.txt") || !hasFile(w.Touched, "notes.txt") || collide.NotCompared(w) != "uncommitted" {
@@ -546,12 +549,13 @@ func TestScan_commonDirEndingInASpace(t *testing.T) {
 // with its branch and claim, whether its old path is gone or left as an
 // empty directory or a file (#257 review round 3: the empty directory, a
 // #255 entry, was read at its head and collided with this window; the gone
-// one had no branch; round 4: a file there did the same).
+// one had no branch; round 4: a file there did the same; round 5: a folder
+// holding only a .DS_Store, or one that can't be listed).
 func TestScan_movedWorktreeReadsItself(t *testing.T) {
 	offlineGH(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WT_SKIP_COLLISION", "")
-	for _, old := range []string{"gone", "empty", "file", "branch"} {
+	for _, old := range []string{"gone", "empty", "file", "hidden", "unlistable", "branch"} {
 		t.Run(old, func(t *testing.T) {
 			root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
 			gitT(t, root, "init", "-q", "-b", "main")
@@ -581,6 +585,19 @@ func TestScan_movedWorktreeReadsItself(t *testing.T) {
 				}
 			case "file": // round 4: its stat failed with ENOTDIR
 				writeT(t, dirs, "n", "a file\n")
+			case "hidden": // round 5: Finder's .DS_Store in the emptied folder
+				if err := os.Mkdir(n, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeT(t, n, ".DS_Store", "junk\n")
+			case "unlistable": // round 5: mode 0111, searchable, not listable
+				if os.Geteuid() == 0 {
+					t.Skip("root lists a mode-0111 directory")
+				}
+				if err := os.Mkdir(n, 0o111); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(n, 0o755) })
 			}
 			writeT(t, moved, "notes.txt", "a\nN again\nc\n")
 			ws := scanFrom(t, moved)
@@ -594,5 +611,41 @@ func TestScan_movedWorktreeReadsItself(t *testing.T) {
 				t.Errorf("wt check notes.txt inside the moved worktree: exit %d, want 0 (its own edit):\n%s", code, out)
 			}
 		})
+	}
+}
+
+// A worktree git lists in another case than its directory's on a volume that
+// folds case (it keeps the case it was given): from inside it, the entry is
+// this window, its own edit no collision (#257 review round 5; v0.1.43 too).
+func TestScan_worktreeListedInAnotherCase(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WT_SKIP_COLLISION", "")
+	root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	if err := os.Mkdir(filepath.Join(dirs, "Code"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := os.Stat(filepath.Join(dirs, "Code")); err != nil {
+		t.Fatal(err)
+	} else if b, err := os.Stat(filepath.Join(dirs, "code")); err != nil || !os.SameFile(a, b) {
+		t.Skip("the filesystem doesn't fold case")
+	}
+	gitT(t, root, "init", "-q", "-b", "main")
+	gitT(t, root, "config", "user.email", "t@t.test")
+	gitT(t, root, "config", "user.name", "t")
+	writeT(t, root, "notes.txt", "a\nb\nc\n")
+	gitT(t, root, "add", "-A")
+	gitT(t, root, "commit", "-qm", "base")
+	gitT(t, root, "worktree", "add", "-q", "-b", "x", filepath.Join(dirs, "code", "x"), "main")
+	if !listedAs(t, root, filepath.Join(dirs, "code", "x")) {
+		t.Fatal("precondition: git lists the worktree as it was spelled")
+	}
+	x := filepath.Join(dirs, "Code", "x")
+	writeT(t, x, "notes.txt", "a\nX\nc\n")
+	if w, ok := windowAt(scanFrom(t, x), x); !ok || w.Unread != "" || !hasFile(w.Touched, "notes.txt") {
+		t.Errorf("from inside the worktree, its own window: %+v (listed %v), want read as this directory, with its edit", w, ok)
+	}
+	if code, out := checkFrom(t, x, "notes.txt"); code != 0 {
+		t.Errorf("wt check notes.txt inside the worktree: exit %d, want 0 (its own edit):\n%s", code, out)
 	}
 }
