@@ -26,12 +26,25 @@ type sessionNote func(worktree string) string
 
 // worktreeSessionNotes is the sessionNote wt uses. On first use it reads the
 // listing and this repository's coordination log once: the callers ask only
-// when they have another window's collision to show.
-func worktreeSessionNotes(c *config.Config) sessionNote {
+// when they have another window's collision to show. A window of ws whose
+// listed path is not this repository's work tree gets none: its path may
+// resolve to another window's, whose sessions aren't its (#257 round 7).
+func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
 	var once sync.Once
 	var by map[string][]peers.Peer
+	notOurs, ours := map[string]bool{}, map[string]bool{}
+	for _, w := range ws {
+		if w.NotOurs() {
+			notOurs[w.Worktree] = true
+		} else {
+			ours[w.Worktree] = true // a path git lists for two windows (round 8)
+		}
+	}
+	for p := range ours {
+		delete(notOurs, p)
+	}
 	return func(wt string) string {
-		if wt == "" {
+		if wt == "" || notOurs[wt] {
 			return ""
 		}
 		once.Do(func() {

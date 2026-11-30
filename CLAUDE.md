@@ -117,10 +117,107 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   its directory: nested, it would walk up into the enclosing work tree (which
   may be partly unread itself), so nothing read there is ever attributed to
   it. Only a directory git can't enter keeps its `ErrNoDir` reason (git
-  calls that prunable too). ⚠ Known: a `.git` that exists but is no gitfile
-  (a symlink loop, an empty directory) is not caught by the stat, and git
-  walks up from it: a false collision with the enclosing checkout, nothing
-  hidden (#257's family). `statusMissed` counts a `<path>: <text>` line only when
+  calls that prunable too). A `.git` that exists but is no link into this
+  repository (a symlink loop, a directory, no gitfile) is caught by #257's
+  `foreignCheckout`, below. ⚠ **A listed path that is not this repository's work tree (#257)**
+  is unread and read at its head the same way. `foreignCheckout`, a linked
+  entry, reads `<dir>/.git` with no git call: a directory (unless it is a
+  symlink to its own admin dir, which git reads as ours), a symlink loop, no
+  gitfile (git reads only a regular file of at most 1 MiB, and the stat
+  rejects anything else: a FIFO hung every hook, #257 review; `firstLine`
+  also opens non-blocking, for a file swapped after the stat), a gitfile
+  pointing outside `<common>/worktrees` (compared with `os.SameFile` after
+  resolving the gitfile's target, so a symlinked, relative, slash-ended or
+  differently cased spelling is ours, and so is a gitfile naming a symlink
+  to its admin dir: round 4), or one pointing to an admin dir whose
+  `gitdir` file records another path (`linksBack`, the back-link `git
+  worktree repair` checks: another worktree of THIS repository moved onto
+  the path, or a `.git` symlinked to a sibling's admin dir, read as that
+  sibling), or records ANOTHER listed worktree even when this path resolves
+  to it (round 4: an old path left as a symlink to a sibling). `ErrMainElsewhere`,
+  `mainElsewhere`, the main entry: its directory holds `.git`, only hidden
+  names besides it (a visible file returns before any git call; a
+  repository whose top level is all hidden names, or whose head is empty,
+  pays one `ls-tree` a Scan, `--full-tree`: from a subdirectory it listed
+  that directory, round 3), none of its head's top-level names, while its
+  index still lists some (`gitx.IndexHolds`: a staged `git rm -r .` is the
+  window's own edit, #257 review; it streams `ls-files` and stops at the
+  first match, since the names as pathspecs passed the argument limit,
+  round 2), git run there reads no other work tree (`core.worktree`:
+  `--show-toplevel` elsewhere, round 2) and it is no sparse checkout.
+  `gitx.CommonDir` is read verbatim (`runPath`: a bare repository at a
+  path ending in a space named every worktree another repository's), and
+  Scan compares with the admin dir only when it exists. That is how
+  git lists a checkout whose `.git` is a symlink (or a gitfile pointing
+  there). ⚠ So a holder directory with ANY visible name, or a hidden one
+  the head tracks, reads as before #257 (every file deleted, and from
+  inside the checkout its own edits collide with that): telling it apart
+  would cost a git call on every Scan of every repository. ⚠ Every file deleted
+  WITHOUT git reads the same and is named unread (git records nothing that
+  tells them apart): the deletion is not compared, named, never blocking
+  (#253's rule). From inside such a checkout, `readOwnEntry` reads itself:
+  for a symlinked `.git`, the entry at the resolved git dir's parent, only
+  when Scan found it `ErrMainElsewhere` (a HEALTHY checkout there is another
+  one whose `.git` this one's symlink shares, #257 review: its edits were
+  replaced); for a linked worktree moved without `git worktree move`, the
+  entry at the path its admin dir records (`adminWorktree`; #257 review: the
+  old path holding another checkout, it collided with itself), only when
+  nothing there can be a work tree (`noCheckoutAt`: gone, no directory, a
+  directory without `.git` holding only hidden names such as a `.DS_Store`,
+  or one that can't be listed and has no `.git`: rounds 3-5) or it is
+  foreign, and never a LOCKED one
+  (an unmounted volume's empty mount point). A directory with files and no
+  `.git` is another window's (#255): round 2's `cp -R` copy of a healthy
+  worktree, and round 4's copy of one that then lost its `.git`, took the
+  original's window. The entry taken gets this checkout's branch (round 3:
+  a gone one had none) and keeps the claim Scan found by its listed path,
+  else takes the one by branch (round 4: the branch's overrode it). A
+  readable entry listed in another spelling of THIS directory (git keeps
+  the case it was given on a case-folding volume) is this window, renamed
+  to it, read or not, with the claim recorded under this directory (rounds
+  5-6; it collided with itself on v0.1.43 too). An entry whose listed path
+  is not this repository's work tree (`Window.notOurs`: `foreignCheckout`,
+  `ErrMainElsewhere`) is never the current window (`isSelf`, in
+  `CheckPaths`, `UnreadWindows`, `SelfFor`, `LabelForWorktree` and
+  `readOwnEntry`), even when that path resolves here (round 6: from inside
+  a sibling an old path was left symlinked to, it was taken for the
+  sibling, its committed overlap dropped and it went unnamed). A gitfile into
+  `<common>/worktrees` naming no admin dir (`isAdminDir`) says so. ⚠ Known (#261): a worktree moved
+  onto a SIBLING's old path is listed there as the sibling. From inside it
+  (that path exactly as git gives it), that linked window is named with
+  none of its edits compared, and no entry is taken for this checkout:
+  windows are told apart by path, and two at one path read this
+  checkout's ranges at the sibling's commit (round 7, a false HIGH; on
+  v0.1.43 the sibling was taken for this window, a silent clear). Never
+  the main entry found elsewhere: from inside it the holder rule reads it
+  (round 8). A path git itself lists for two windows or more (after `git
+  worktree repair` in that layout; the main checkout moved onto a deleted
+  worktree's path) is read as ONE window, the one whose HEAD git reports
+  there (`sharedPaths`, `gitx.HeadAt`: its branch, or a detached HEAD's
+  commit for a window on no branch; asked of git, since a symlinked HEAD
+  or a reftable stub says nothing read from the file, round 9); any other
+  there is named with none of its edits compared, and claims there go by
+  branch (round 8: keyed by path, the main checkout was graded at the
+  other's commit, and after a repair the moved worktree was hidden from
+  every window; round 9: a branch window at a detached owner's commit was
+  read there too, and both took the path's claim). A shared path with no
+  `.git` (gone, an empty mount point) runs no git and names no window; two
+  windows read at their heads there would be graded at one commit, so then
+  none is (round 10). The path's own claim goes to the window on its
+  branch, or, recorded on no branch, to a detached window there (the one
+  read there if detached; rounds 10-11). A window named there takes its
+  branch from git's listing, HEAD when detached (round 11: a detached one
+  kept the owner's). Of two entries at a moved worktree's recorded path,
+  `readOwnEntry` takes the one on this checkout's branch (round 11: the
+  first was taken, a sibling's entry and claim).
+  `readOwnEntry`'s recorded match never takes the main entry: an admin
+  record names a linked worktree (round 10: the main checkout moved onto a
+  worktree's old path was taken from inside that worktree, and a real
+  overlap with main read clear). `Window.NotOurs()` lets the cli leave such a window's path out of
+  `worktreeRoots` (a path under it is no repository path), its TODO list
+  and its session notes (round 7). ⚠ Known: a
+  directory holding a symlinked `.git` AND an old copy of the files reads as
+  that copy from elsewhere; git records nothing that tells them apart. `statusMissed` counts a `<path>: <text>` line only when
   that path's first component exists in the window or in a submodule
   `.gitmodules` lists (`pathInWindow`; git prints them relative to the work
   tree or that submodule, run with LC_ALL=C; never under `.git`, where a

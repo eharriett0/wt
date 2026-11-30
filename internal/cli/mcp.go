@@ -430,6 +430,9 @@ func mcpTodos(c *config.Config) (string, bool) {
 	for _, w := range ws {
 		tw := mcpTodoWindow{Label: w.Label(), Branch: w.Branch, Title: w.Title}
 		rec, _ := todos.ForWorktree(w.Worktree)
+		if w.NotOurs() { // #257: another checkout's list
+			rec = nil
+		}
 		if rec != nil && len(rec.Todos) > 0 {
 			tw.HasTodos = true
 			tw.Updated = rec.Updated

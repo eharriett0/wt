@@ -24,6 +24,7 @@ const DefaultHoldMaxAge = 24 * time.Hour
 // Config holds resolved settings for the repo at Root.
 type Config struct {
 	Root         string   // repo top-level
+	CommonDir    string   // the shared git directory (gitx.CommonDir), "" when it could not be read
 	MainRoot     string   // the main work tree (`git worktree list`'s first entry; in a bare layout, the repository), the same from every worktree; a relative worktree_root or active_work is read from here (#238)
 	Base         string   // base branch (main/master/trunk...)
 	WorktreeRoot string   // where new worktrees live
@@ -96,6 +97,7 @@ func Load() (*Config, error) {
 
 	c := &Config{
 		Root:         root,
+		CommonDir:    common,
 		MainRoot:     mainRoot,
 		Base:         gitx.DefaultBranch(),
 		WorktreeRoot: filepath.Join(parent, name+"-worktrees"),

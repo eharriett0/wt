@@ -3,6 +3,7 @@
 package gitx
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -325,15 +326,17 @@ func runPath(dir string, args ...string) (string, error) {
 // /private/var/… one.
 func ShowPrefix() (string, error) { return Run("rev-parse", "--show-prefix") }
 
-// CommonDir returns the absolute $GIT_COMMON_DIR (shared across all worktrees).
+// CommonDir returns the absolute $GIT_COMMON_DIR (shared across all worktrees),
+// verbatim: a bare repository's directory may end in a space (#257 review:
+// trimmed, Scan named every worktree as another repository's).
 func CommonDir() (string, error) {
-	return Run("rev-parse", "--path-format=absolute", "--git-common-dir")
+	return runPath("", "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
 
 // CommonDirIn returns the absolute $GIT_COMMON_DIR for the repo at dir (or an
 // error if dir isn't a git repo). Used to resolve a sibling repo's shared state.
 func CommonDirIn(dir string) (string, error) {
-	return RunDir(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return runPath(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
 
 // CurrentBranch returns the abbreviated current branch (or "HEAD" if detached).
@@ -1503,6 +1506,76 @@ func CommitAge(rev string, now time.Time) (time.Duration, error) {
 		return 0, err
 	}
 	return now.Sub(time.Unix(ts, 0)), nil
+}
+
+// TopLevelNames lists the names at the top of rev's tree, read from the
+// current repository (#257), whatever the cwd (--full-tree; round 3: from a
+// subdirectory it listed that directory).
+func TopLevelNames(rev string) ([]string, error) {
+	out, err := runRaw("", "ls-tree", "-z", "--name-only", "--full-tree", rev)
+	if err != nil {
+		return nil, err
+	}
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), nil
+}
+
+// IndexHolds reports whether the index of the work tree at dir lists a path
+// under any of names (top-level names) (#257 review). It reads `git ls-files`
+// as it streams and stops at the first match: the names as pathspecs ran
+// past the argument limit (9,000 long names), and the whole listing was read
+// only to test it for one entry. false when it can't be read.
+func IndexHolds(dir string, names []string) bool {
+	want := make(map[string]bool, len(names))
+	for _, n := range names {
+		want[n] = true
+	}
+	cmd := exec.Command("git", "ls-files", "-z", "--cached")
+	cmd.Dir = dir
+	cmd.Env = scopedEnv()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return false
+	}
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	r := bufio.NewReader(out)
+	for {
+		p, err := r.ReadString(0)
+		if top, _, _ := strings.Cut(strings.TrimSuffix(p, "\x00"), "/"); top != "" && want[top] {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+	}
+}
+
+// HeadAt is what HEAD is in the work tree at dir: the branch it names, or
+// the commit a detached HEAD is at; both "" when git can't say (#257 round
+// 9: read from the file, a symlinked HEAD or a reftable stub said nothing).
+func HeadAt(dir string) (branch, head string) {
+	if ref, err := RunDir(dir, "symbolic-ref", "-q", "HEAD"); err == nil {
+		if b, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+			return b, ""
+		}
+		return "", ""
+	}
+	if h, err := RunDir(dir, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
+		return "", h
+	}
+	return "", ""
+}
+
+// SparseCheckout reports whether the work tree at dir is a sparse checkout,
+// whose files may all be left out on purpose (#257).
+func SparseCheckout(dir string) bool {
+	out, err := RunDir(dir, "config", "--type=bool", "core.sparseCheckout")
+	return err == nil && out == "true"
 }
 
 // ErrGitDirOnly is TouchedFiles' error for a worktree entry that is itself a

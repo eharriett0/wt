@@ -154,7 +154,22 @@ say, a locked worktree's volume is unmounted. Its uncommitted edits can't be
 seen, so it counts as possibly editing: it never goes dormant, and the
 overlap stays until its directory is back or the worktree is removed (a
 merged or closed PR under its branch's name, or work already on base, still
-quiets it). Only when that can't be read
+quiets it). A worktree whose recorded directory now holds another checkout
+(a path reused after a move, by another repository or another worktree of
+this one), and a main checkout git lists by the directory holding its
+`.git` while the checkout is elsewhere (a symlinked `.git`), are read the
+same way: named, their commits compared, never the other checkout's files
+(one git lists at the same path as another window is named with none of
+its edits compared, since wt tells windows apart by path; #261).
+From inside such a checkout, it reads itself (a worktree moved by hand,
+when its old path is gone, holds another checkout, or is left with no
+files but hidden ones such as a `.DS_Store`; never a locked one, whose
+old path can't be told from an unmounted volume's). The main checkout is
+recognized only while that directory holds nothing but `.git` and hidden
+files the repository doesn't track (a `.DS_Store`); with any other file
+there, it reads as before, every file deleted. A main checkout whose files
+were all deleted without git can't be told from it and is named the same
+way. A worktree moved onto another worktree's old path is #261. Only when that can't be read
 either (a branch at a missing object, no base, an unborn branch) are none of
 its edits compared, committed or not; when `git status` works but says it
 could not read some paths, only those are missing. The note says which. A worktree whose `.git`

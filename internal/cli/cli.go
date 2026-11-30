@@ -987,7 +987,7 @@ func statusReport(c *config.Config, asJSON, blocking bool) int {
 		}
 		// Task-level awareness: each window's current focus, mirrored from its
 		// Claude Code TODO list by the `wt _hook todo-write` PostToolUse hook.
-		if rec, _ := todos.ForWorktree(w.Worktree); rec != nil {
+		if rec, _ := todos.ForWorktree(w.Worktree); rec != nil && !w.NotOurs() { // #257: another checkout's list
 			if a, ok := rec.Active(); ok {
 				fmt.Println("   " + ui.Yellow("▶ ") + ui.Dim(a.ActiveForm))
 			}
@@ -1351,7 +1351,9 @@ func worktreeRoots(root string, ws []collide.Window, bare []string) []string {
 	}
 	add(root)
 	for _, w := range ws {
-		add(w.Worktree)
+		if !w.NotOurs() { // another checkout's files: no repo path of ours (#257 round 7)
+			add(w.Worktree)
+		}
 	}
 	return out
 }
@@ -1560,7 +1562,7 @@ func cmdCheck(args []string) int {
 			ui.Warn("%s", collide.UnreadNote(unread))
 		}
 		if len(entries) > 0 {
-			annotateLive(entries, worktreeSessionNotes(c)) // #250
+			annotateLive(entries, worktreeSessionNotes(c, ws)) // #250
 		}
 		if blocking {
 			return renderCheckBlocking(entries, paths, len(unread))
@@ -1838,6 +1840,9 @@ func cmdTodos(args []string) int {
 		recorded, idle := 0, 0
 		for _, w := range ws {
 			rec, _ := todos.ForWorktree(w.Worktree)
+			if w.NotOurs() { // #257: another checkout's list
+				rec = nil
+			}
 			if rec == nil || len(rec.Todos) == 0 {
 				idle++
 				if *all {
