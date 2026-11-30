@@ -1555,6 +1555,22 @@ func IndexHolds(dir string, names []string) bool {
 	}
 }
 
+// HeadAt is what HEAD is in the work tree at dir: the branch it names, or
+// the commit a detached HEAD is at; both "" when git can't say (#257 round
+// 9: read from the file, a symlinked HEAD or a reftable stub said nothing).
+func HeadAt(dir string) (branch, head string) {
+	if ref, err := RunDir(dir, "symbolic-ref", "-q", "HEAD"); err == nil {
+		if b, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+			return b, ""
+		}
+		return "", ""
+	}
+	if h, err := RunDir(dir, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
+		return "", h
+	}
+	return "", ""
+}
+
 // SparseCheckout reports whether the work tree at dir is a sparse checkout,
 // whose files may all be left out on purpose (#257).
 func SparseCheckout(dir string) bool {

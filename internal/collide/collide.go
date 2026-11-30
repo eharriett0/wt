@@ -208,7 +208,7 @@ func Scan(c *config.Config) ([]Window, error) {
 		}(i, p)
 	}
 	wg.Wait()
-	sharedPaths(ws, refs)
+	sharedPaths(ws, refs, byBranch)
 	readOwnEntry(c, ws, refs, byWorktree, byBranch, adminDir, listed)
 	return ws, nil
 }
@@ -349,63 +349,44 @@ func linksBack(gd, p string, listed map[string]bool) bool {
 
 // sharedPaths settles a path git lists for two windows or more (#257 round
 // 8: a worktree moved onto another's old path and repaired, the main
-// checkout moved onto a deleted worktree's path). Only the window the
-// path's .git leads to (its HEAD's branch, or a detached HEAD's commit) is
-// read there; any other is foreign. Lookups go by path (the at-commit read,
-// self, claims), so a foreign window at a shared path is named with none of
-// its edits compared (#253's rule, as #261): read at its commit, the other
-// window there was graded at that commit.
-func sharedPaths(ws []Window, refs []gitx.WorktreeRef) {
+// checkout moved onto a deleted worktree's path). One window is read there:
+// the one whose HEAD git reports there (gitx.HeadAt; its branch, or a
+// detached HEAD's commit for a window on no branch, round 9). Any other is
+// foreign. Lookups go by path (the at-commit read, self), so a foreign
+// window at a shared path is named with none of its edits compared (#253's
+// rule, as #261): read at its commit, the other window there was graded at
+// that commit. A path that is gone holds nothing to settle (round 9), and
+// claims there go by branch (round 9: both took the path's).
+func sharedPaths(ws []Window, refs []gitx.WorktreeRef, byBranch map[string]activework.Entry) {
 	at := map[string][]int{}
 	for i := range ws {
 		at[ws[i].Worktree] = append(at[ws[i].Worktree], i)
 	}
 	for p, is := range at {
-		if len(is) < 2 {
+		if len(is) < 2 || gone(p) {
 			continue
 		}
-		branch, head := pathOwner(p)
+		branch, head := gitx.HeadAt(p)
+		read := false
 		for _, i := range is {
-			owns := branch != "" && refs[i].Branch == branch || head != "" && refs[i].Head == head
-			if !ws[i].notOurs && !owns {
+			owns := branch != "" && refs[i].Branch == branch || head != "" && refs[i].Branch == "" && refs[i].Head == head
+			if !ws[i].notOurs && (!owns || read) {
 				ws[i].Unread, ws[i].UnreadSome, ws[i].notOurs = "git lists another worktree at its path, and the .git there leads to that one", false, true
 			}
-			if ws[i].notOurs {
+			if !ws[i].notOurs {
+				read = true
+			} else {
 				ws[i].Touched, ws[i].ReadAt, ws[i].CommitsUnread = nil, "", true
 				if refs[i].Branch != "" {
 					ws[i].Branch = refs[i].Branch
 				}
 			}
+			ws[i].Issue, ws[i].Title = "", ""
+			if e, ok := byBranch[refs[i].Branch]; ok && refs[i].Branch != "" {
+				ws[i].Issue, ws[i].Title = e.Issue, e.Title
+			}
 		}
 	}
-}
-
-// pathOwner is what the .git at p leads to: the branch its HEAD names, or
-// the commit a detached HEAD is at; both "" when it can't be read.
-func pathOwner(p string) (branch, head string) {
-	gd := filepath.Join(p, ".git")
-	fi, err := os.Stat(gd)
-	if err != nil {
-		return "", ""
-	}
-	if !fi.IsDir() {
-		line, err := firstLine(gd)
-		g, ok := strings.CutPrefix(line, "gitdir:")
-		if err != nil || !ok {
-			return "", ""
-		}
-		if gd = strings.TrimSpace(g); !filepath.IsAbs(gd) {
-			gd = filepath.Join(p, gd)
-		}
-	}
-	line, err := firstLine(filepath.Join(gd, "HEAD"))
-	if err != nil {
-		return "", ""
-	}
-	if b, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok {
-		return b, ""
-	}
-	return "", line
 }
 
 // noCheckoutAt reports whether nothing at p can hold a work tree (#257
@@ -592,7 +573,7 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 		switch {
 		case sameWorktree(ws[i].Worktree, gitDir):
 		case holder != "" && ws[i].Unread == ErrMainElsewhere && sameWorktree(ws[i].Worktree, holder):
-		case recorded != "" && sameWorktree(ws[i].Worktree, recorded) && !refs[i].Locked && (noCheckoutAt(ws[i].Worktree) || foreignCheckout(ws[i].Worktree, adminDir, listed) != ""):
+		case recorded != "" && sameWorktree(ws[i].Worktree, recorded) && !refs[i].Locked && (noCheckoutAt(ws[i].Worktree) || ws[i].notOurs || foreignCheckout(ws[i].Worktree, adminDir, listed) != ""):
 		default:
 			continue
 		}

@@ -755,6 +755,8 @@ func TestScan_movedOntoSiblingsOldPath(t *testing.T) {
 	if !listedAs(t, root, x) {
 		t.Fatal("precondition: git lists the path")
 	}
+	// x's claim recorded at the path stays x's (round 9: y took it too).
+	writeT(t, filepath.Join(root, ".git"), "wt-active-work.md", "## #11 eleven\n- Branch: `x`\n- Worktree: `"+x+"`\n")
 	ws = scanFrom(t, root)
 	var xs, ys []collide.Window
 	for _, w := range ws {
@@ -765,14 +767,32 @@ func TestScan_movedOntoSiblingsOldPath(t *testing.T) {
 			ys = append(ys, w)
 		}
 	}
-	if len(xs) != 1 || xs[0].Unread == "" || xs[0].ReadAt != "" || len(xs[0].Touched) != 0 {
-		t.Errorf("after the repair, from the main checkout, x: %+v, want one window, named, none of its edits compared", xs)
+	if len(xs) != 1 || xs[0].Unread == "" || xs[0].ReadAt != "" || len(xs[0].Touched) != 0 || xs[0].Issue != "11" {
+		t.Errorf("after the repair, from the main checkout, x: %+v, want one window, named, none of its edits compared, its claim #11", xs)
 	}
-	if len(ys) != 1 || ys[0].Unread != "" || !hasFile(ys[0].Touched, "notes.txt") {
-		t.Errorf("after the repair, from the main checkout, y: %+v, want one window, read, with its edit", ys)
+	if len(ys) != 1 || ys[0].Unread != "" || !hasFile(ys[0].Touched, "notes.txt") || ys[0].Issue != "" {
+		t.Errorf("after the repair, from the main checkout, y: %+v, want one window, read, with its edit, no claim", ys)
 	}
-	if _, out := checkFrom(t, root, "notes.txt"); !strings.Contains(out, "x at "+x) && !strings.Contains(out, "window x could not be read") {
-		t.Errorf("after the repair, wt check notes.txt from the main checkout: want x named:\n%s", out)
+	// From x's new place, x reads itself (round 9: the repaired path linked
+	// back for y, so x named itself unread).
+	if w, ok := windowAt(scanFrom(t, x+"-new"), x+"-new"); !ok || w.Unread != "" || w.Branch != "x" {
+		t.Errorf("after the repair, from x's new place, its own window: %+v (listed %v), want read as itself", w, ok)
+	}
+	if _, out := checkFrom(t, x+"-new", "notes.txt"); strings.Contains(out, "window x could not be read") || strings.Contains(out, "x at "+x) {
+		t.Errorf("after the repair, wt check from x's new place names x itself:\n%s", out)
+	}
+	if _, out := checkFrom(t, root, "notes.txt"); !strings.Contains(out, "window #11 could not be read") {
+		t.Errorf("after the repair, wt check notes.txt from the main checkout: want x named (by its claim, #11):\n%s", out)
+	}
+	// The shared path gone: nothing there to settle (round 9: both were
+	// named for a .git that isn't there).
+	if err := os.Rename(x, x+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range scanFrom(t, root) {
+		if strings.Contains(w.Unread, "git lists another worktree at its path") {
+			t.Errorf("the shared path gone, a window is still named for it: %+v", w)
+		}
 	}
 }
 
@@ -786,6 +806,15 @@ func TestScan_twoWindowsListedAtOnePath(t *testing.T) {
 	offlineGH(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WT_SKIP_COLLISION", "")
+	for _, symHead := range []bool{false, true} {
+		t.Run(map[bool]string{false: "plain", true: "symlinked HEAD"}[symHead], func(t *testing.T) { twoWindowsAtOnePath(t, symHead) })
+	}
+}
+
+// twoWindowsAtOnePath is TestScan_twoWindowsListedAtOnePath's layout; with
+// symHead the main checkout's HEAD is a symlink to a packed ref (round 9:
+// read from the file it said nothing, and main was named too).
+func twoWindowsAtOnePath(t *testing.T, symHead bool) {
 	base := realDir(t, t.TempDir())
 	m, a, w := filepath.Join(base, "m"), filepath.Join(base, "A"), filepath.Join(base, "w")
 	if err := os.Mkdir(m, 0o755); err != nil {
@@ -801,6 +830,13 @@ func TestScan_twoWindowsListedAtOnePath(t *testing.T) {
 	writeT(t, a, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\nz 9\n")
 	gitT(t, a, "commit", "-qam", "z")
 	gitT(t, m, "worktree", "add", "-q", "-b", "w", w, "main")
+	if symHead {
+		gitT(t, m, "-c", "core.preferSymlinkRefs=true", "symbolic-ref", "HEAD", "refs/heads/main")
+		gitT(t, m, "pack-refs", "--all")
+		if fi, err := os.Lstat(filepath.Join(m, ".git", "HEAD")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Skip("git didn't write HEAD as a symlink")
+		}
+	}
 	if err := os.RemoveAll(a); err != nil {
 		t.Fatal(err)
 	}
@@ -838,5 +874,48 @@ func TestScan_twoWindowsListedAtOnePath(t *testing.T) {
 	}
 	if code, out := checkFrom(t, w, "notes.txt"); code == 0 {
 		t.Errorf("wt check notes.txt from w: exit 0, want main's line 5 to collide:\n%s", out)
+	}
+}
+
+// #257 round 9: two windows at one path, the one there detached at the
+// commit the other's branch is at. A detached HEAD's commit names only a
+// window on no branch, and one window is read there: the other is named
+// (both were read there, the moved one as the other's files).
+func TestScan_sharedPathDetachedOwner(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WT_SKIP_COLLISION", "")
+	root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	gitT(t, root, "init", "-q", "-b", "main")
+	gitT(t, root, "config", "user.email", "t@t.test")
+	gitT(t, root, "config", "user.name", "t")
+	writeT(t, root, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	gitT(t, root, "add", "-A")
+	gitT(t, root, "commit", "-qm", "base")
+	x, y := filepath.Join(dirs, "x"), filepath.Join(dirs, "y")
+	gitT(t, root, "worktree", "add", "-q", "-b", "x", x, "main")
+	gitT(t, root, "worktree", "add", "-q", "--detach", y, "main")
+	if err := os.Rename(x, x+"-new"); err != nil {
+		t.Fatal(err)
+	}
+	writeT(t, x+"-new", "notes.txt", "1\n2\n3\n4\nx 5\n6\n7\n8\n9\n")
+	if err := os.Rename(y, x); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, x, "worktree", "repair")
+	writeT(t, x, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\ny 9\n")
+	var read, named int
+	for _, w := range scanFrom(t, root) {
+		if w.Worktree != x {
+			continue
+		}
+		if w.Unread == "" {
+			read++
+		} else if w.Branch == "x" && len(w.Touched) == 0 {
+			named++
+		}
+	}
+	if read != 1 || named != 1 {
+		t.Errorf("windows at the shared path: %d read, %d x named, want one of each", read, named)
 	}
 }
