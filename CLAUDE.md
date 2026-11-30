@@ -174,7 +174,14 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   else takes the one by branch (round 4: the branch's overrode it). A
   readable entry listed in another spelling of THIS directory (git keeps
   the case it was given on a case-folding volume) is this window, renamed
-  to it (round 5; it collided with itself on v0.1.43 too). A gitfile into
+  to it, read or not, with the claim recorded under this directory (rounds
+  5-6; it collided with itself on v0.1.43 too). An entry whose listed path
+  is not this repository's work tree (`Window.notOurs`: `foreignCheckout`,
+  `ErrMainElsewhere`) is never the current window (`isSelf`, in
+  `CheckPaths`, `UnreadWindows`, `SelfFor`, `LabelForWorktree` and
+  `readOwnEntry`), even when that path resolves here (round 6: from inside
+  a sibling an old path was left symlinked to, it was taken for the
+  sibling, its committed overlap dropped and it went unnamed). A gitfile into
   `<common>/worktrees` naming no admin dir (`isAdminDir`) says so. ⚠ Known (#261): a worktree moved
   onto a SIBLING's old path is listed there as the sibling, and from inside
   it that entry is taken for this window, as before #257: windows are told
