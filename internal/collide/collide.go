@@ -127,8 +127,8 @@ func Scan(c *config.Config) ([]Window, error) {
 				// point; locked or not, round 7). git is never run there (it
 				// would read the work tree around it, which may itself be
 				// partly unread); named by its own branch, nothing of it read
-				// in its directory (its commits: #256, below).
-				w.Branch, w.Touched = refs[i].Branch, nil
+				// in its directory (its commits: #256, below). Its branch comes
+				// from the unread rule below.
 				w.Unread, w.UnreadSome, w.CommitsUnread = ErrNoGitLink, false, true
 			case terr != nil:
 				markUnread(&w, terr)
