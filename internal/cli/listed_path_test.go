@@ -83,11 +83,13 @@ func listedAs(t *testing.T, dir, p string) bool {
 // a sparse checkout that leaves every file out, and a repository whose only
 // commit is empty, all read as before. Every file deleted without git can't
 // be told from the symlinked layout and is named the same way (unstaged).
+// And a .git moved out of the checkout with core.worktree naming it, which
+// git reads right from the directory it lists (round 2: read as elsewhere).
 func TestScan_symlinkedMainGit(t *testing.T) {
 	offlineGH(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WT_SKIP_COLLISION", "")
-	for _, layout := range []string{"real", "symlinked", "deleted", "staged", "unstaged", "sparse", "empty"} {
+	for _, layout := range []string{"real", "symlinked", "coreworktree", "deleted", "staged", "unstaged", "sparse", "empty"} {
 		t.Run(layout, func(t *testing.T) {
 			base := realDir(t, t.TempDir())
 			m, store, w := filepath.Join(base, "m"), filepath.Join(base, "store", "m"), filepath.Join(base, "w")
@@ -120,7 +122,18 @@ func TestScan_symlinkedMainGit(t *testing.T) {
 				writeT(t, store, ".DS_Store", "junk\n") // an untracked hidden name leaves it open
 				mainAt = store
 			}
-			gitT(t, m, "worktree", "add", "-q", "-b", "w", w, "main")
+			gitFrom := m
+			if layout == "coreworktree" {
+				if err := os.MkdirAll(store, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(filepath.Join(m, ".git"), filepath.Join(store, ".git")); err != nil {
+					t.Fatal(err)
+				}
+				gitT(t, store, "config", "core.worktree", m)
+				mainAt, gitFrom = store, store
+			}
+			gitT(t, gitFrom, "worktree", "add", "-q", "-b", "w", w, "main")
 			if !listedAs(t, w, mainAt) {
 				t.Fatalf("precondition: git lists the main checkout at %s", mainAt)
 			}
@@ -157,9 +170,9 @@ func TestScan_symlinkedMainGit(t *testing.T) {
 				if !ok || mw.Unread != collide.ErrMainElsewhere || len(mw.Touched) != 0 || mw.ReadAt == "" || mw.Branch != "main" || collide.NotCompared(mw) != "uncommitted" {
 					t.Errorf("from w, the main checkout listed by its .git's directory: %+v (listed %v), want unread (%s), nothing attributed, read at its head", mw, ok, collide.ErrMainElsewhere)
 				}
-			case "real":
+			case "real", "coreworktree":
 				if !ok || mw.Unread != "" || !hasFile(mw.Touched, "notes.txt") {
-					t.Errorf("from w, the main checkout: %+v (listed %v), want read, with its edit", mw, ok)
+					t.Errorf("from w, the main checkout (%s): %+v (listed %v), want read, with its edit", layout, mw, ok)
 				}
 			case "deleted", "staged":
 				if !ok || mw.Unread != "" || !hasFile(mw.Touched, "other.txt") {
@@ -401,5 +414,63 @@ func TestScan_sharedGitIsNotTakenForAnother(t *testing.T) {
 	}
 	if code, out := checkFrom(t, b, "notes.txt"); code == 0 {
 		t.Errorf("wt check notes.txt from b: exit 0, want a collision with a's edit of the same line:\n%s", out)
+	}
+}
+
+// #257 review round 2: a copy of a healthy worktree (`cp -R`), its gitfile
+// naming the original's admin directory. From the copy, the original's
+// window stays the original's: taken for the copy's, its edits went unread
+// and an overlap with them read clear.
+func TestScan_copiedWorktreeIsNotTakenForIt(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WT_SKIP_COLLISION", "")
+	root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	gitT(t, root, "init", "-q", "-b", "main")
+	gitT(t, root, "config", "user.email", "t@t.test")
+	gitT(t, root, "config", "user.name", "t")
+	writeT(t, root, "notes.txt", "a\nb\nc\n")
+	gitT(t, root, "add", "-A")
+	gitT(t, root, "commit", "-qm", "base")
+	a, c := filepath.Join(dirs, "a"), filepath.Join(dirs, "c")
+	gitT(t, root, "worktree", "add", "-q", "-b", "a", a, "main")
+	writeT(t, a, "notes.txt", "a\nA\nc\n")
+	writeT(t, a, "only-a.txt", "a's file\n")
+	if out, err := exec.Command("cp", "-R", a, c).CombinedOutput(); err != nil {
+		t.Fatalf("cp -R: %v\n%s", err, out)
+	}
+	writeT(t, c, "notes.txt", "a\nC\nc\n")
+	if w, ok := windowAt(scanFrom(t, c), a); !ok || w.Unread != "" || w.Branch != "a" || !hasFile(w.Touched, "only-a.txt") {
+		t.Errorf("from the copy, the original worktree: %+v (listed %v), want read as itself, with its edits", w, ok)
+	}
+	if code, out := checkFrom(t, c, "notes.txt"); code == 0 {
+		t.Errorf("wt check notes.txt from the copy: exit 0, want a collision with the original's edit of the same line:\n%s", out)
+	}
+}
+
+// #257 review round 2: a bare repository whose directory ends in a space.
+// Its common dir read trimmed, the admin directory compared with didn't
+// exist, and every worktree was named another repository's.
+func TestScan_commonDirEndingInASpace(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	gitT(t, root, "init", "-q", "-b", "main")
+	gitT(t, root, "config", "user.email", "t@t.test")
+	gitT(t, root, "config", "user.name", "t")
+	writeT(t, root, "notes.txt", "a\n")
+	gitT(t, root, "add", "-A")
+	gitT(t, root, "commit", "-qm", "base")
+	bare := filepath.Join(realDir(t, t.TempDir()), "bare ")
+	gitT(t, root, "clone", "-q", "--bare", root, bare)
+	for _, n := range []string{"bw", "other"} {
+		gitT(t, bare, "worktree", "add", "-q", "-b", n, filepath.Join(dirs, n), "main")
+		writeT(t, filepath.Join(dirs, n), n+".txt", n+"'s edit\n")
+	}
+	ws := scanFrom(t, filepath.Join(dirs, "bw"))
+	for _, n := range []string{"bw", "other"} {
+		if w, ok := windowAt(ws, filepath.Join(dirs, n)); !ok || w.Unread != "" || !hasFile(w.Touched, n+".txt") {
+			t.Errorf("worktree %s of a bare repository at %q: %+v (listed %v), want read, with its edit", n, bare, w, ok)
+		}
 	}
 }

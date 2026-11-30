@@ -3,6 +3,7 @@
 package gitx
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -325,15 +326,17 @@ func runPath(dir string, args ...string) (string, error) {
 // /private/var/… one.
 func ShowPrefix() (string, error) { return Run("rev-parse", "--show-prefix") }
 
-// CommonDir returns the absolute $GIT_COMMON_DIR (shared across all worktrees).
+// CommonDir returns the absolute $GIT_COMMON_DIR (shared across all worktrees),
+// verbatim: a bare repository's directory may end in a space (#257 review:
+// trimmed, Scan named every worktree as another repository's).
 func CommonDir() (string, error) {
-	return Run("rev-parse", "--path-format=absolute", "--git-common-dir")
+	return runPath("", "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
 
 // CommonDirIn returns the absolute $GIT_COMMON_DIR for the repo at dir (or an
 // error if dir isn't a git repo). Used to resolve a sibling repo's shared state.
 func CommonDirIn(dir string) (string, error) {
-	return RunDir(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return runPath(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
 
 // CurrentBranch returns the abbreviated current branch (or "HEAD" if detached).
@@ -1515,16 +1518,40 @@ func TopLevelNames(rev string) ([]string, error) {
 	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), nil
 }
 
-// IndexHolds reports whether the index of the work tree at dir lists any of
-// names (top-level paths, read literally), the directory's contents included
-// (#257 review). false when it can't be read.
+// IndexHolds reports whether the index of the work tree at dir lists a path
+// under any of names (top-level names) (#257 review). It reads `git ls-files`
+// as it streams and stops at the first match: the names as pathspecs ran
+// past the argument limit (9,000 long names), and the whole listing was read
+// only to test it for one entry. false when it can't be read.
 func IndexHolds(dir string, names []string) bool {
-	args := []string{"ls-files", "-z", "--cached", "--"}
+	want := make(map[string]bool, len(names))
 	for _, n := range names {
-		args = append(args, literalPath(n))
+		want[n] = true
 	}
-	out, err := runRaw(dir, args...)
-	return err == nil && out != ""
+	cmd := exec.Command("git", "ls-files", "-z", "--cached")
+	cmd.Dir = dir
+	cmd.Env = scopedEnv()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return false
+	}
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	r := bufio.NewReader(out)
+	for {
+		p, err := r.ReadString(0)
+		if top, _, _ := strings.Cut(strings.TrimSuffix(p, "\x00"), "/"); top != "" && want[top] {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+	}
 }
 
 // SparseCheckout reports whether the work tree at dir is a sparse checkout,
