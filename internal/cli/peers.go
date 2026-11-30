@@ -29,7 +29,10 @@ type sessionNote func(worktree string) string
 // rendered by collisionNote.
 func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
 	find := worktreeSessions(c, ws)
-	return func(wt string) string { return collisionNote(find(wt)) }
+	return func(wt string) string {
+		ps, _ := find(wt)
+		return collisionNote(ps)
+	}
 }
 
 // worktreeSessions finds the live sessions working in a worktree. On first
@@ -37,10 +40,13 @@ func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
 // callers ask only when they have another window's collision, or an unread
 // window (#258), to show. A window of ws whose listed path is not this
 // repository's work tree gets none: its path may resolve to another
-// window's, whose sessions aren't its (#257 round 7).
-func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree string) []peers.Peer {
+// window's, whose sessions aren't its (#257 round 7). known is false when
+// the listing or the log could not be read (or WT_PEERS=0): none found is
+// then unknown, never "nobody there" (#258 review).
+func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree string) (ps []peers.Peer, known bool) {
 	var once sync.Once
 	var by map[string][]peers.Peer
+	read := false
 	notOurs, ours := map[string]bool{}, map[string]bool{}
 	for _, w := range ws {
 		if w.NotOurs() {
@@ -52,13 +58,17 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 	for p := range ours {
 		delete(notOurs, p)
 	}
-	return func(wt string) []peers.Peer {
+	return func(wt string) ([]peers.Peer, bool) {
 		if wt == "" || notOurs[wt] {
-			return nil
+			return nil, true
 		}
 		once.Do(func() {
 			live, ok := livePeers()
-			if !ok || len(live) == 0 {
+			if !ok {
+				return
+			}
+			if len(live) == 0 {
+				read = true
 				return
 			}
 			logPath, self := coordCtx(c)
@@ -66,6 +76,7 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 			if err != nil {
 				return
 			}
+			read = true
 			// A block-id reservation lives in its file's ledger, not the log:
 			// the same evidence other_sessions reads (checkoutActivity, this
 			// repository's ledger records only).
@@ -73,10 +84,19 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 			recs = checkoutActivity(c, recs, now)
 			// This session by its wt token (WT_SESSION first) AND the Claude
 			// id the listing keys it by (#250 review: with WT_SESSION set it
-			// was named on its own old window).
-			by = sessionsByWindow(recs, live, map[string]bool{self.Session: true, os.Getenv("CLAUDE_CODE_SESSION_ID"): true}, now)
+			// was named on its own old window), AND the listed session that
+			// is wt's parent process: `wt mcp` reads its env once, at spawn,
+			// so after a /clear (or with no id passed) it named its own
+			// client (#258 review). Only the caller can match.
+			mine := map[string]bool{self.Session: true, os.Getenv("CLAUDE_CODE_SESSION_ID"): true}
+			for _, p := range live {
+				if p.PID != 0 && p.PID == os.Getppid() {
+					mine[p.SessionID] = true
+				}
+			}
+			by = sessionsByWindow(recs, live, mine, now)
 		})
-		return by[realPath(wt)]
+		return by[realPath(wt)], read
 	}
 }
 

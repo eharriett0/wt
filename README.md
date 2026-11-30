@@ -344,7 +344,9 @@ session is running on this machine:
   `window wb (live: \`api-worker\`, idle; coordinate with SendMessage) could
   not be read (…)`. wt can't see that window's edits, so its session is the
   one that knows them. The JSON lists them as `live` (`session`, `name`,
-  `status`) on the unread window. The listing is read only when a window is
+  `status`) on the unread window, and says `live_unknown` when the session
+  listing could not be read (unknown, not "nobody there"). The listing is
+  read only when a window is
   unread, and the edit hooks name the session only when they show a
   collision (they read the listing for it anyway): a window can stay unread
   for days, and every edit would pay the listing.

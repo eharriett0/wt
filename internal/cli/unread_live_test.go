@@ -54,7 +54,10 @@ func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
 	bin := t.TempDir()
 	runs := filepath.Join(bin, "runs")
 	listing := func(withB bool) {
-		ps := []map[string]any{{"sessionId": "s-self", "name": "me", "status": "busy", "pid": 13, "cwd": base}}
+		// s-parent is wt's parent process: `wt mcp` under a /clear (#258
+		// review), never named however its id reaches wt.
+		ps := []map[string]any{{"sessionId": "s-self", "name": "me", "status": "busy", "pid": 13, "cwd": base},
+			{"sessionId": "s-parent", "name": "my-parent", "status": "busy", "pid": os.Getppid(), "cwd": base}}
 		if withB {
 			ps = append(ps, map[string]any{"sessionId": "s-b", "name": "api-worker", "status": "idle", "pid": 11, "cwd": base})
 		}
@@ -78,6 +81,10 @@ func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
 	for _, r := range []coord.Record{
 		{ID: "p1", Kind: coord.KindPresence, Window: realPath(wb), Session: "s-b", Repo: "repo", TS: now},
 		{ID: "p2", Kind: coord.KindPresence, Window: realPath(wa), Session: "s-self", Repo: "repo", TS: now},
+		// This session's latest record is in wb too, and so is the parent's:
+		// the "never this session" checks below can fail (#258 review).
+		{ID: "p3", Kind: coord.KindPresence, Window: realPath(wb), Session: "s-self", Repo: "repo", TS: time.Now().Add(time.Second).UTC().Format(time.RFC3339)},
+		{ID: "p4", Kind: coord.KindPresence, Window: realPath(wb), Session: "s-parent", Repo: "repo", TS: now},
 	} {
 		if err := coord.Append(logPath, r); err != nil {
 			t.Fatal(err)
@@ -128,8 +135,9 @@ func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
 		return s
 	}
 	jsonSurfaces := map[string]bool{"status --json": true, "check --json": true, "MCP wt_check": true, "MCP wt_status": true}
-	// liveIn reads the live sessions the JSON gives wb.
-	liveIn := func(name, out string) []LiveSession {
+	// liveIn reads the live sessions the JSON gives wb, and whether the
+	// listing was unknown.
+	liveIn := func(name, out string) ([]LiveSession, bool) {
 		var v struct {
 			Windows       []StatusWindow `json:"windows"`
 			UnreadWindows []UnreadWindow `json:"unread_windows"`
@@ -139,16 +147,16 @@ func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
 		}
 		for _, w := range v.Windows {
 			if w.Worktree == wb {
-				return w.Live
+				return w.Live, w.LiveUnknown
 			}
 		}
 		for _, w := range v.UnreadWindows {
 			if w.Worktree == wb {
-				return w.Live
+				return w.Live, w.LiveUnknown
 			}
 		}
 		t.Fatalf("%s: wb isn't listed unread:\n%s", name, out)
-		return nil
+		return nil, false
 	}
 	const named = "(live: `api-worker`, idle; coordinate with SendMessage)"
 
@@ -164,32 +172,44 @@ func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
 				t.Errorf("%s with no collision: want wb named unread, no session:\n%s", name, out)
 			}
 		case jsonSurfaces[name]:
-			if l := liveIn(name, out); len(l) != 1 || l[0].Name != "api-worker" || l[0].Status != "idle" || l[0].Session != "s-b" {
-				t.Errorf("%s: wb's live sessions %+v, want api-worker (idle, s-b)", name, l)
+			if l, unknown := liveIn(name, out); len(l) != 1 || l[0].Name != "api-worker" || l[0].Status != "idle" || l[0].Session != "s-b" || unknown {
+				t.Errorf("%s: wb's live sessions %+v (unknown %v), want api-worker (idle, s-b), known", name, l, unknown)
 			}
 		case !strings.Contains(out, "wb "+named) && !strings.Contains(out, "wb"+named):
 			t.Errorf("%s doesn't name wb's live session:\n%s", name, out)
 		}
-		if strings.Contains(out, "`me`") {
-			t.Errorf("%s names this session:\n%s", name, out)
+		if strings.Contains(out, "`me`") || strings.Contains(out, "my-parent") || strings.Contains(out, `"me"`) {
+			t.Errorf("%s names this session or its parent:\n%s", name, out)
 		}
 	}
 	// The UNREAD line too.
 	if st := named1["status"]; !strings.Contains(st, "⚠ UNREAD: ") || !strings.Contains(st, "its uncommitted edits are not compared "+named) {
 		t.Errorf("wt status's UNREAD line doesn't name wb's live session:\n%s", st)
 	}
-	// The edit hooks with no collision run no listing.
-	t.Chdir(wa)
-	for name, payload := range map[string][]byte{"claude-edit": claude, "codex-edit": codex} {
-		hook := hookCodexEdit
-		if name == "claude-edit" {
-			hook = hookClaudeEdit
+	// The edit hooks with no collision run no listing, and name no session:
+	// with no other window on the file, and with one whose disjoint edit the
+	// hooks re-grade and drop (an entry, but no collision).
+	for _, disjoint := range []bool{false, true} {
+		wd := filepath.Join(base, "wd")
+		if disjoint {
+			gitT(t, root, "worktree", "add", "-q", "-b", "wd", wd, "main")
+			writeT(t, wd, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\nD 9\n")
 		}
-		peers.Reset()
-		before := ran()
-		runHookCapture(t, hook, string(payload))
-		if n := ran() - before; n != 0 {
-			t.Errorf("%s with no collision ran the listing %d time(s), want none", name, n)
+		t.Chdir(wa)
+		for name, payload := range map[string][]byte{"claude-edit": claude, "codex-edit": codex} {
+			hook := hookCodexEdit
+			if name == "claude-edit" {
+				hook = hookClaudeEdit
+			}
+			peers.Reset()
+			before := ran()
+			out := runHookCapture(t, hook, string(payload))
+			if n := ran() - before; n != 0 || strings.Contains(out, "live:") || !strings.Contains(out, "window wb could not be read") {
+				t.Errorf("%s with no collision (disjoint window %v): ran the listing %d time(s), want none; want wb named unread, no session:\n%s", name, disjoint, n, out)
+			}
+		}
+		if disjoint {
+			gitT(t, root, "worktree", "remove", "--force", wd)
 		}
 	}
 	// With a collision the edit hooks read the listing anyway, and name wb's
@@ -214,8 +234,8 @@ func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
 	listing(false)
 	for name, out := range observe(t) {
 		if jsonSurfaces[name] {
-			if l := liveIn(name, out); len(l) != 0 {
-				t.Errorf("control, %s: wb's live sessions %+v, want none", name, l)
+			if l, unknown := liveIn(name, out); len(l) != 0 || unknown {
+				t.Errorf("control, %s: wb's live sessions %+v (unknown %v), want none, known", name, l, unknown)
 			}
 			continue
 		}
@@ -226,6 +246,20 @@ func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
 			t.Errorf("control, %s doesn't name wb as before:\n%s", name, out)
 		}
 	}
+
+	// The listing off: no session named, and the JSON says it is unknown,
+	// never "nobody there" (#258 review).
+	t.Setenv("WT_PEERS", "0")
+	for name, out := range observe(t) {
+		if jsonSurfaces[name] {
+			if l, unknown := liveIn(name, out); len(l) != 0 || !unknown {
+				t.Errorf("WT_PEERS=0, %s: wb's live sessions %+v (unknown %v), want none, unknown", name, l, unknown)
+			}
+		} else if strings.Contains(out, "live:") {
+			t.Errorf("WT_PEERS=0, %s names a session:\n%s", name, out)
+		}
+	}
+	t.Setenv("WT_PEERS", "")
 
 	// wb readable again: no window is unread, and nothing runs the listing.
 	writeT(t, wb, ".git", "gitdir: "+filepath.Join(root, ".git", "worktrees", "wb")+"\n")
@@ -291,6 +325,10 @@ func TestUnreadWindow_notOursNamesNoSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(w)
+	peers.Reset()
+	if out, errOut := captureOutputForTest(t, func() { cmdStatus(nil) }); strings.Contains(out+errOut, "main-worker") {
+		t.Errorf("wt status names main-worker for z (its UNREAD line or the note):\n%s%s", out, errOut)
+	}
 	peers.Reset()
 	out, errOut := captureOutputForTest(t, func() { cmdCheck([]string{"other.txt"}) })
 	if !strings.Contains(out+errOut, "window z could not be read") || strings.Contains(out+errOut, "main-worker") {

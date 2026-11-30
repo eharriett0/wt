@@ -962,7 +962,7 @@ func statusReport(c *config.Config, asJSON, blocking bool) int {
 
 	// An unread window's live sessions, read only when one is shown (#258).
 	find := worktreeSessions(c, ws)
-	note := sessionNote(func(wt string) string { return collisionNote(find(wt)) })
+	note := sessionNote(func(wt string) string { ps, _ := find(wt); return collisionNote(ps) })
 	if blocking {
 		return renderBlockingGate(graded, ws, live, note)
 	}
@@ -1538,7 +1538,7 @@ func cmdCheck(args []string) int {
 		// The live sessions in other windows, read once a command and only
 		// when a collision or an unread window is shown (#250, #258).
 		find := worktreeSessions(c, ws)
-		note := sessionNote(func(wt string) string { return collisionNote(find(wt)) })
+		note := sessionNote(func(wt string) string { ps, _ := find(wt); return collisionNote(ps) })
 		// #201: a path no worktree of this repository holds has nothing to check;
 		// "clear" would be a claim about nothing. Not even --allow-missing makes it
 		// checkable.

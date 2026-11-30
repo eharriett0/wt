@@ -619,7 +619,10 @@ type UnreadWindow struct {
 	// too), collide.NotCompared (#254 review).
 	NotCompared string `json:"not_compared"`
 	// Live: the live sessions working there (#258), the ones to ask.
-	Live []LiveSession `json:"live,omitempty"`
+	// LiveUnknown: the session listing could not be read, so no Live is
+	// unknown, not "nobody there" (#258 review).
+	Live        []LiveSession `json:"live,omitempty"`
+	LiveUnknown bool          `json:"live_unknown,omitempty"`
 }
 
 // LiveSession is a live Claude Code session working in a window's worktree
@@ -642,12 +645,13 @@ func liveSessions(ps []peers.Peer) []LiveSession {
 // unreadWindowsPayload is ws (collide.UnreadWindows) as check's JSON lists
 // them, each with its live sessions (find; nil finds none, #258); nil for
 // none, so the field is omitted. Pure given find.
-func unreadWindowsPayload(ws []collide.Window, find func(worktree string) []peers.Peer) []UnreadWindow {
+func unreadWindowsPayload(ws []collide.Window, find func(worktree string) ([]peers.Peer, bool)) []UnreadWindow {
 	var out []UnreadWindow
 	for _, w := range ws {
 		u := UnreadWindow{Window: w.Label(), Worktree: w.Worktree, Error: w.Unread, NotCompared: collide.NotCompared(w)}
 		if find != nil && !w.NotOurs() { // its path is another checkout's (#258 review)
-			u.Live = liveSessions(find(w.Worktree))
+			ps, known := find(w.Worktree)
+			u.Live, u.LiveUnknown = liveSessions(ps), !known
 		}
 		out = append(out, u)
 	}
@@ -715,7 +719,7 @@ func buildCheckPayload(entries []CheckEntry, includeStale bool) CheckPayload {
 	return p
 }
 
-func renderCheckJSON(entries []CheckEntry, includeStale, baseUnresolved bool, unread []collide.Window, find func(worktree string) []peers.Peer) int {
+func renderCheckJSON(entries []CheckEntry, includeStale, baseUnresolved bool, unread []collide.Window, find func(worktree string) ([]peers.Peer, bool)) int {
 	p := buildCheckPayload(entries, includeStale)
 	p.BaseUnresolved = baseUnresolved
 	p.UnreadWindows = unreadWindowsPayload(unread, find) // #258
@@ -938,8 +942,10 @@ type StatusWindow struct {
 	// (collide.NotCompared, #254 review).
 	Unread      string `json:"unread,omitempty"`
 	NotCompared string `json:"not_compared,omitempty"`
-	// Live: for an unread window, the live sessions working there (#258).
-	Live []LiveSession `json:"live,omitempty"`
+	// Live: for an unread window, the live sessions working there (#258);
+	// LiveUnknown: the listing could not be read (#258 review).
+	Live        []LiveSession `json:"live,omitempty"`
+	LiveUnknown bool          `json:"live_unknown,omitempty"`
 }
 
 // StatusPayload is the JSON shape of `wt status --json` — single-sourced so the
@@ -978,10 +984,11 @@ func buildStatusPayload(ws []collide.Window, graded []StatusOverlap, benignCount
 
 // nameUnreadLive sets Live on p's unread windows (#258), p.Windows being ws
 // in order; find is asked only for an unread one. Pure given find.
-func nameUnreadLive(p *StatusPayload, ws []collide.Window, find func(worktree string) []peers.Peer) {
+func nameUnreadLive(p *StatusPayload, ws []collide.Window, find func(worktree string) ([]peers.Peer, bool)) {
 	for i, w := range ws {
 		if w.Unread != "" && !w.NotOurs() && i < len(p.Windows) { // #258 review
-			p.Windows[i].Live = liveSessions(find(w.Worktree))
+			ps, known := find(w.Worktree)
+			p.Windows[i].Live, p.Windows[i].LiveUnknown = liveSessions(ps), !known
 		}
 	}
 }

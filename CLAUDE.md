@@ -47,7 +47,8 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `TouchedFiles` returns git status's failure (a branch holding a missing
   object, an unreadable index; an `index.lock` does NOT fail it, measured on
   git 2.39), `Scan` sets `Window.Unread`, and every surface names it through
-  `collide.UnreadWindows`/`UnreadNoteWith` (with its live sessions, #258):
+  `collide.UnreadWindows`/`UnreadNoteWith` (with its live sessions, #258;
+  the edit hooks only with a collision):
   `wt status` (`UNREAD`, `unread` in
   JSON and MCP), `wt check` text/`--blocking`/JSON/MCP (`unread_windows`, the
   clear qualified by `clearScope`), both edit hooks (`withUnreadNote`), the
@@ -729,9 +730,15 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `worktreeSessionNotes` renders; `nameUnreadLive`). The lookup is asked
   only for an unread window, so a command with none runs no `claude`, and
   each command builds ONE lookup, so a command with a collision too reads
-  the log once (the listing is memoized anyway); `wt status` reads it a
-  second time when a window is unread (its `other_sessions` and banner read
-  it too). A window Scan found not ours (`NotOurs`, #257) is never named
+  the log once (the listing is memoized anyway); `wt status` and `wt check`
+  read it a second time when a window is unread (their banners and
+  `other_sessions` read it too). The JSON says `live_unknown` when the
+  listing or the log could not be read (or `WT_PEERS=0`): no `live` is then
+  unknown, never "nobody there" (#258 review, as `sessions_unread`). Besides
+  this session's ids, the listed session that is wt's PARENT process is never
+  named (`os.Getppid()`): `wt mcp` reads its env once, at spawn, so after a
+  /clear, or with no id passed, it named its own client (#258 review; only
+  the caller can match, so it is safe whatever spawns wt). A window Scan found not ours (`NotOurs`, #257) is never named
   with a session: one working at its path works in another checkout (#258
   review). Pinned by
   `TestUnreadWindow_namesItsLiveSession` (a fake `claude`: every surface,
