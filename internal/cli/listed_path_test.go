@@ -999,3 +999,109 @@ func TestScan_mainMovedOntoWorktreePath(t *testing.T) {
 		t.Errorf("wt check notes.txt from z's new place: exit 0, want main's line 5 to collide:\n%s", out)
 	}
 }
+
+// sharedPathRepo is a repository with notes.txt and two worktrees for the
+// round 11 layouts: x (detached when xDetached, else on branch x) and y on
+// branch y.
+func sharedPathRepo(t *testing.T, xDetached bool) (root, x, y string) {
+	t.Helper()
+	root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	gitT(t, root, "init", "-q", "-b", "main")
+	gitT(t, root, "config", "user.email", "t@t.test")
+	gitT(t, root, "config", "user.name", "t")
+	writeT(t, root, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	gitT(t, root, "add", "-A")
+	gitT(t, root, "commit", "-qm", "base")
+	x, y = filepath.Join(dirs, "x"), filepath.Join(dirs, "y")
+	if xDetached {
+		gitT(t, root, "worktree", "add", "-q", "--detach", x, "main")
+	} else {
+		gitT(t, root, "worktree", "add", "-q", "-b", "x", x, "main")
+	}
+	gitT(t, root, "worktree", "add", "-q", "-b", "y", y, "main")
+	return root, x, y
+}
+
+// #257 round 11: detached x moved away by hand, y moved onto x's old path
+// and repaired there, so git lists both at it. y, read there, is y with no
+// claim; x is named as itself (HEAD) and keeps its claim recorded on no
+// branch; from x's new place, an overlap with y names y (the claim went to
+// y, and x was named as "y").
+func TestScan_sharedPathDetachedNonOwner(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WT_SKIP_COLLISION", "")
+	root, x, y := sharedPathRepo(t, true)
+	writeT(t, filepath.Join(root, ".git"), "wt-active-work.md", "## #11 eleven\n- Branch: `HEAD`\n- Worktree: `"+x+"`\n")
+	if err := os.Rename(x, x+"-new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(y, x); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, x, "worktree", "repair")
+	writeT(t, x, "notes.txt", "1\n2\n3\n4\ny 5\n6\n7\n8\n9\n")
+	writeT(t, x+"-new", "notes.txt", "1\n2\n3\n4\nx 5\n6\n7\n8\n9\n")
+	var read, named []collide.Window
+	for _, w := range scanFrom(t, root) {
+		if w.Worktree != x {
+			continue
+		}
+		if w.Unread == "" {
+			read = append(read, w)
+		} else {
+			named = append(named, w)
+		}
+	}
+	if len(read) != 1 || read[0].Branch != "y" || read[0].Issue != "" {
+		t.Errorf("from main, the window read at the shared path: %+v, want y alone, no claim", read)
+	}
+	if len(named) != 1 || named[0].Branch != "HEAD" || named[0].Issue != "11" {
+		t.Errorf("from main, the window named at the shared path: %+v, want the detached x (HEAD) with its claim #11", named)
+	}
+	if _, out := checkFrom(t, x+"-new", "notes.txt"); !strings.Contains(out, "← y [") || strings.Contains(out, "← #11") {
+		t.Errorf("wt check notes.txt from x's new place: want the overlap named as y, never as x's own #11:\n%s", out)
+	}
+}
+
+// #257 round 11: after round 9's repaired layout (git lists x and y at x's
+// old path), y is moved by hand again. From y's new place, its own entry is
+// the one taken, never x's, whether the old path is gone or left as an
+// empty directory: it keeps its branch and claim, and isn't named to itself.
+func TestScan_recordedMatchPrefersOwnEntry(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WT_SKIP_COLLISION", "")
+	for _, old := range []string{"gone", "empty"} {
+		t.Run(old, func(t *testing.T) {
+			root, x, y := sharedPathRepo(t, false)
+			writeT(t, filepath.Join(root, ".git"), "wt-active-work.md", "## #11 eleven\n- Branch: `x`\n\n## #22 twentytwo\n- Branch: `y`\n")
+			if err := os.Rename(x, x+"-new"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(y, x); err != nil {
+				t.Fatal(err)
+			}
+			gitT(t, x, "worktree", "repair")
+			gone := x + "-gone"
+			if err := os.Rename(x, gone); err != nil {
+				t.Fatal(err)
+			}
+			if old == "empty" {
+				if err := os.Mkdir(x, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, w := range scanFrom(t, gone) {
+				switch {
+				case w.Worktree == gone:
+					if w.Unread != "" || w.Branch != "y" || w.Issue != "22" {
+						t.Errorf("from y's new place, its own window: %+v, want read, branch y, claim #22", w)
+					}
+				case w.Issue == "22":
+					t.Errorf("from y's new place, another window holds y's claim: %+v", w)
+				}
+			}
+		})
+	}
+}

@@ -393,20 +393,32 @@ func sharedPaths(ws []Window, refs []gitx.WorktreeRef, byWorktree, byBranch map[
 				if !ws[i].notOurs {
 					readHere = i
 				} else {
-					ws[i].Touched, ws[i].ReadAt, ws[i].CommitsUnread = nil, "", true
-					if refs[i].Branch != "" {
-						ws[i].Branch = refs[i].Branch
+					// Its own branch, as git lists it, never what Scan read
+					// at the path (round 11: a detached one kept the
+					// owner's).
+					ws[i].Touched, ws[i].ReadAt, ws[i].CommitsUnread, ws[i].Branch = nil, "", true, refs[i].Branch
+					if ws[i].Branch == "" {
+						ws[i].Branch = "HEAD"
 					}
 				}
 			}
 		}
 		pathClaim, claimed := byWorktree[p]
 		noBranch := pathClaim.Branch == "" || pathClaim.Branch == "HEAD"
+		// A claim recorded on no branch is a detached window's: the one read
+		// here if detached, else the first detached one (round 11: a branch
+		// window read here took it).
+		detachedTo := -1
+		for _, i := range is {
+			if refs[i].Branch == "" && (detachedTo < 0 || i == readHere) {
+				detachedTo = i
+			}
+		}
 		for _, i := range is {
 			b := refs[i].Branch
 			ws[i].Issue, ws[i].Title = "", ""
 			switch e, ok := byBranch[b]; {
-			case claimed && !noBranch && pathClaim.Branch == b, claimed && noBranch && i == readHere:
+			case claimed && !noBranch && pathClaim.Branch == b, claimed && noBranch && i == detachedTo:
 				ws[i].Issue, ws[i].Title = pathClaim.Issue, pathClaim.Title
 			case ok && b != "":
 				ws[i].Issue, ws[i].Title = e.Issue, e.Title
@@ -597,11 +609,24 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 		holder = filepath.Dir(rg)
 	}
 	recorded, _ := adminWorktree(gitDir)
+	// Of the entries at the recorded path (git lists two there after a
+	// repair), this checkout's own: the one on its branch (round 11: the
+	// first was taken, a sibling's entry and claim).
+	take := -1
+	if recorded != "" {
+		mine, _ := gitx.CurrentBranchIn(root)
+		own := func(i int) bool { return refs[i].Branch == mine || mine == "HEAD" && refs[i].Branch == "" }
+		for i := 1; i < len(ws); i++ {
+			if sameWorktree(ws[i].Worktree, recorded) && !refs[i].Locked && (noCheckoutAt(ws[i].Worktree) || ws[i].notOurs || foreignCheckout(ws[i].Worktree, adminDir, listed) != "") && (take < 0 || own(i) && !own(take)) {
+				take = i
+			}
+		}
+	}
 	for i := range ws {
 		switch {
 		case sameWorktree(ws[i].Worktree, gitDir):
 		case holder != "" && ws[i].Unread == ErrMainElsewhere && sameWorktree(ws[i].Worktree, holder):
-		case i > 0 && recorded != "" && sameWorktree(ws[i].Worktree, recorded) && !refs[i].Locked && (noCheckoutAt(ws[i].Worktree) || ws[i].notOurs || foreignCheckout(ws[i].Worktree, adminDir, listed) != ""):
+		case i == take:
 		default:
 			continue
 		}
