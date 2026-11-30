@@ -419,9 +419,9 @@ func readOwnEntry(c *config.Config, ws []Window, byWorktree map[string]activewor
 	// (#257 review: that path holding another checkout, it collided with
 	// itself), taken only when that path is gone or holds another checkout
 	// (round 2: a copy of a healthy worktree took that worktree's window).
-	// ⚠ Known: when the path this checkout is at is listed as ANOTHER
-	// worktree's (one moved onto a sibling's old path), that entry is taken
-	// for this one, as before #257; windows are told apart by path.
+	// ⚠ Known (#261): when the path this checkout is at is listed as
+	// ANOTHER worktree's (one moved onto a sibling's old path), that entry
+	// is taken for this one, as before #257; windows are told apart by path.
 	holder := ""
 	if rg := realPath(gitDir); filepath.Base(rg) == ".git" {
 		holder = filepath.Dir(rg)

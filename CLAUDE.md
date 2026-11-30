@@ -123,8 +123,9 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   is unread and read at its head the same way. `foreignCheckout`, a linked
   entry, reads `<dir>/.git` with no git call: a directory (unless it is a
   symlink to its own admin dir, which git reads as ours), a symlink loop, no
-  gitfile (git reads only a regular file of at most 1 MiB; `firstLine` opens
-  it non-blocking, since a FIFO hung every hook, #257 review), a gitfile
+  gitfile (git reads only a regular file of at most 1 MiB, and the stat
+  rejects anything else: a FIFO hung every hook, #257 review; `firstLine`
+  also opens non-blocking, for a file swapped after the stat), a gitfile
   pointing outside `<common>/worktrees` (compared with `os.SameFile`, so a
   symlinked, relative, slash-ended or differently cased spelling is ours),
   or one pointing to an admin dir whose `gitdir` file records another path
@@ -136,7 +137,13 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   repository whose top level is all hidden names, or whose head is empty,
   pays one `ls-tree` a Scan), none of its head's top-level names, while its
   index still lists some (`gitx.IndexHolds`: a staged `git rm -r .` is the
-  window's own edit, #257 review) and it is no sparse checkout. That is how
+  window's own edit, #257 review; it streams `ls-files` and stops at the
+  first match, since the names as pathspecs passed the argument limit,
+  round 2), git run there reads no other work tree (`core.worktree`:
+  `--show-toplevel` elsewhere, round 2) and it is no sparse checkout.
+  `gitx.CommonDir` is read verbatim (`runPath`: a bare repository at a
+  path ending in a space named every worktree another repository's), and
+  Scan compares with the admin dir only when it exists. That is how
   git lists a checkout whose `.git` is a symlink. ⚠ Every file deleted
   WITHOUT git reads the same and is named unread (git records nothing that
   tells them apart): the deletion is not compared, named, never blocking
@@ -146,7 +153,12 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   one whose `.git` this one's symlink shares, #257 review: its edits were
   replaced); for a linked worktree moved without `git worktree move`, the
   entry at the path its admin dir records (`adminWorktree`; #257 review: the
-  old path holding another checkout, it collided with itself). ⚠ Known: a
+  old path holding another checkout, it collided with itself), only when
+  that path is gone or foreign (round 2: a `cp -R` copy of a healthy
+  worktree took the original's window). ⚠ Known (#261): a worktree moved
+  onto a SIBLING's old path is listed there as the sibling, and from inside
+  it that entry is taken for this window, as before #257: windows are told
+  apart by path. ⚠ Known: a
   directory holding a symlinked `.git` AND an old copy of the files reads as
   that copy from elsewhere; git records nothing that tells them apart. `statusMissed` counts a `<path>: <text>` line only when
   that path's first component exists in the window or in a submodule
