@@ -105,6 +105,10 @@ func TestScan_symlinkedMainGit(t *testing.T) {
 				writeT(t, m, ".gitignore", "*.log\n")
 				writeT(t, m, "notes.txt", "a\nb\nc\n")
 				writeT(t, m, "other.txt", "x\n")
+				if err := os.Mkdir(filepath.Join(m, "sub"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeT(t, m, "sub/inner.txt", "i\n")
 				gitT(t, m, "add", "-A")
 				gitT(t, m, "commit", "-qm", "base")
 			}
@@ -147,8 +151,8 @@ func TestScan_symlinkedMainGit(t *testing.T) {
 			case "staged":
 				gitT(t, m, "rm", "-rq", ".")
 			case "unstaged":
-				for _, f := range []string{".gitignore", "notes.txt", "other.txt"} {
-					if err := os.Remove(filepath.Join(m, f)); err != nil {
+				for _, f := range []string{".gitignore", "notes.txt", "other.txt", "sub"} {
+					if err := os.RemoveAll(filepath.Join(m, f)); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -198,6 +202,14 @@ func TestScan_symlinkedMainGit(t *testing.T) {
 					t.Errorf("wt check other.txt from w: exit %d, want 0, every window read:\n%s", code, out)
 				}
 			}
+			// The same from a subdirectory (round 3: the commit's top-level
+			// names were read from the cwd, so from w/sub its directory read
+			// every file as deleted again).
+			if layout == "symlinked" {
+				if mw, ok := windowAt(scanFrom(t, filepath.Join(w, "sub")), mainAt); !ok || mw.Unread != collide.ErrMainElsewhere {
+					t.Errorf("from w/sub, the main checkout listed by its .git's directory: %+v (listed %v), want unread (%s)", mw, ok, collide.ErrMainElsewhere)
+				}
+			}
 
 			if layout != "real" && layout != "symlinked" {
 				return
@@ -214,6 +226,9 @@ func TestScan_symlinkedMainGit(t *testing.T) {
 			}
 			if code, out := checkFrom(t, m, "notes.txt"); code != 0 {
 				t.Errorf("wt check notes.txt in the checkout: exit %d, want 0 (its own edit):\n%s", code, out)
+			}
+			if code, out := checkFrom(t, filepath.Join(m, "sub"), "../notes.txt"); code != 0 {
+				t.Errorf("wt check ../notes.txt in the checkout's sub: exit %d, want 0 (its own edit):\n%s", code, out)
 			}
 		})
 	}
@@ -463,14 +478,74 @@ func TestScan_commonDirEndingInASpace(t *testing.T) {
 	gitT(t, root, "commit", "-qm", "base")
 	bare := filepath.Join(realDir(t, t.TempDir()), "bare ")
 	gitT(t, root, "clone", "-q", "--bare", root, bare)
-	for _, n := range []string{"bw", "other"} {
+	for _, n := range []string{"bw", "other", "reused"} {
 		gitT(t, bare, "worktree", "add", "-q", "-b", n, filepath.Join(dirs, n), "main")
 		writeT(t, filepath.Join(dirs, n), n+".txt", n+"'s edit\n")
 	}
+	// And a foreign checkout at a reused path, still caught (round 3: with
+	// the common dir trimmed, the check was off and its files read).
+	reused := filepath.Join(dirs, "reused")
+	if err := os.Rename(reused, reused+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(reused, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, reused, "init", "-q", "-b", "main")
+	writeT(t, reused, "theirs.txt", "another repository's file\n")
 	ws := scanFrom(t, filepath.Join(dirs, "bw"))
+	if w, ok := windowAt(ws, reused); !ok || !strings.Contains(w.Unread, "its .git is a directory") || hasFile(w.Touched, "theirs.txt") {
+		t.Errorf("worktree at a reused path, bare repository at %q: %+v (listed %v), want unread, nothing of the other checkout", bare, w, ok)
+	}
 	for _, n := range []string{"bw", "other"} {
 		if w, ok := windowAt(ws, filepath.Join(dirs, n)); !ok || w.Unread != "" || !hasFile(w.Touched, n+".txt") {
 			t.Errorf("worktree %s of a bare repository at %q: %+v (listed %v), want read, with its edit", n, bare, w, ok)
 		}
+	}
+}
+
+// A worktree moved without `git worktree move` reads itself from inside it,
+// with its branch and claim, whether its old path is gone or left as an
+// empty directory (#257 review round 3: the empty directory, a #255 entry,
+// was read at its head and collided with this window; the gone one had no
+// branch).
+func TestScan_movedWorktreeReadsItself(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WT_SKIP_COLLISION", "")
+	for _, old := range []string{"gone", "empty"} {
+		t.Run(old, func(t *testing.T) {
+			root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+			gitT(t, root, "init", "-q", "-b", "main")
+			gitT(t, root, "config", "user.email", "t@t.test")
+			gitT(t, root, "config", "user.name", "t")
+			writeT(t, root, "notes.txt", "a\nb\nc\n")
+			gitT(t, root, "add", "-A")
+			gitT(t, root, "commit", "-qm", "base")
+			n, moved := filepath.Join(dirs, "n"), filepath.Join(dirs, "n-moved")
+			gitT(t, root, "worktree", "add", "-q", "-b", "n", n, "main")
+			writeT(t, n, "notes.txt", "a\nN\nc\n")
+			gitT(t, n, "commit", "-qam", "n")
+			writeT(t, filepath.Join(root, ".git"), "wt-active-work.md", "## #7 seven\n- Branch: `n`\n")
+			if err := os.Rename(n, moved); err != nil {
+				t.Fatal(err)
+			}
+			if old == "empty" {
+				if err := os.Mkdir(n, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeT(t, moved, "notes.txt", "a\nN again\nc\n")
+			ws := scanFrom(t, moved)
+			if _, ok := windowAt(ws, n); ok {
+				t.Errorf("from the moved worktree, a window is still listed at its old path: %+v", ws)
+			}
+			if w, ok := windowAt(ws, moved); !ok || w.Unread != "" || w.ReadAt != "" || w.Branch != "n" || w.Issue != "7" || !hasFile(w.Touched, "notes.txt") {
+				t.Errorf("from the moved worktree, its own window: %+v (listed %v), want read by its work tree, branch n, claim #7, with its edit", w, ok)
+			}
+			if code, out := checkFrom(t, moved, "notes.txt"); code != 0 {
+				t.Errorf("wt check notes.txt inside the moved worktree: exit %d, want 0 (its own edit):\n%s", code, out)
+			}
+		})
 	}
 }

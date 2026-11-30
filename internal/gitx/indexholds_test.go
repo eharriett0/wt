@@ -8,9 +8,9 @@ import (
 )
 
 // #257 review round 2: IndexHolds reads the index's listing and never puts
-// the names on the command line, where 9,000 long names ran past the
+// the names on the command line, where 9,000 long names ran past macOS's
 // argument limit, git never started, and a symlinked .git's directory read
-// every file as deleted again.
+// every file as deleted again. 40,000 is past Linux's default too (round 3).
 func TestIndexHolds(t *testing.T) {
 	dir := gitRepo(t)
 	if err := os.MkdirAll(filepath.Join(dir, "d"), 0o755); err != nil {
@@ -22,8 +22,8 @@ func TestIndexHolds(t *testing.T) {
 		}
 	}
 	runGit(t, dir, "add", "-A")
-	long := make([]string, 0, 9001)
-	for i := range 9000 {
+	long := make([]string, 0, 40001)
+	for i := range 40000 {
 		long = append(long, fmt.Sprintf("%0130d", i))
 	}
 	for _, tc := range []struct {

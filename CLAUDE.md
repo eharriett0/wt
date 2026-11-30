@@ -135,7 +135,8 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `mainElsewhere`, the main entry: its directory holds `.git`, only hidden
   names besides it (a visible file returns before any git call; a
   repository whose top level is all hidden names, or whose head is empty,
-  pays one `ls-tree` a Scan), none of its head's top-level names, while its
+  pays one `ls-tree` a Scan, `--full-tree`: from a subdirectory it listed
+  that directory, round 3), none of its head's top-level names, while its
   index still lists some (`gitx.IndexHolds`: a staged `git rm -r .` is the
   window's own edit, #257 review; it streams `ls-files` and stops at the
   first match, since the names as pathspecs passed the argument limit,
@@ -144,7 +145,11 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `gitx.CommonDir` is read verbatim (`runPath`: a bare repository at a
   path ending in a space named every worktree another repository's), and
   Scan compares with the admin dir only when it exists. That is how
-  git lists a checkout whose `.git` is a symlink. ⚠ Every file deleted
+  git lists a checkout whose `.git` is a symlink (or a gitfile pointing
+  there). ⚠ So a holder directory with ANY visible name, or a hidden one
+  the head tracks, reads as before #257 (every file deleted, and from
+  inside the checkout its own edits collide with that): telling it apart
+  would cost a git call on every Scan of every repository. ⚠ Every file deleted
   WITHOUT git reads the same and is named unread (git records nothing that
   tells them apart): the deletion is not compared, named, never blocking
   (#253's rule). From inside such a checkout, `readOwnEntry` reads itself:
@@ -154,8 +159,10 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   replaced); for a linked worktree moved without `git worktree move`, the
   entry at the path its admin dir records (`adminWorktree`; #257 review: the
   old path holding another checkout, it collided with itself), only when
-  that path is gone or foreign (round 2: a `cp -R` copy of a healthy
-  worktree took the original's window). ⚠ Known (#261): a worktree moved
+  that path has no `.git` (gone, or an empty directory: round 3) or is
+  foreign (round 2: a `cp -R` copy of a healthy worktree took the
+  original's window). The entry taken gets this checkout's branch and
+  claim (round 3: a gone one had neither). ⚠ Known (#261): a worktree moved
   onto a SIBLING's old path is listed there as the sibling, and from inside
   it that entry is taken for this window, as before #257: windows are told
   apart by path. ⚠ Known: a

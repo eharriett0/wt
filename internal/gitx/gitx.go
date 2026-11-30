@@ -1509,9 +1509,10 @@ func CommitAge(rev string, now time.Time) (time.Duration, error) {
 }
 
 // TopLevelNames lists the names at the top of rev's tree, read from the
-// current repository (#257).
+// current repository (#257), whatever the cwd (--full-tree; round 3: from a
+// subdirectory it listed that directory).
 func TopLevelNames(rev string) ([]string, error) {
-	out, err := runRaw("", "ls-tree", "-z", "--name-only", rev)
+	out, err := runRaw("", "ls-tree", "-z", "--name-only", "--full-tree", rev)
 	if err != nil {
 		return nil, err
 	}
