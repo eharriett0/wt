@@ -789,13 +789,17 @@ func TestScan_movedOntoSiblingsOldPath(t *testing.T) {
 	if err := os.Rename(x, x+"-gone"); err != nil {
 		t.Fatal(err)
 	}
+	claimed := 0
 	for _, w := range scanFrom(t, root) {
 		if strings.Contains(w.Unread, "git lists another worktree at its path") {
 			t.Errorf("the shared path gone, a window is still named for it: %+v", w)
 		}
-		if w.Branch == "y" && w.Issue == "11" {
-			t.Errorf("the shared path gone, y took x's claim: %+v", w)
+		if w.Worktree == x && w.Issue == "11" {
+			claimed++
 		}
+	}
+	if claimed != 1 {
+		t.Errorf("the shared path gone, windows there holding x's claim #11: %d, want 1 (round 10: both took it)", claimed)
 	}
 	// An empty directory there (a mount point) leads nowhere either: no git
 	// runs there, and no window is named for a .git it doesn't hold (round 10).
