@@ -668,9 +668,12 @@ func hookClaudeEdit(r io.Reader) int {
 	// as the pre-push guard does. A fuzzy match flagged an edit to the root
 	// README.md because another window edited pkg/svc/README.md.
 	entries := buildCheckReport(c, ws, root, collide.ExactQueries([]string{rel}))
-	unreadNote := collide.UnreadNote(collide.UnreadWindows(ws, root)) // #253
+	// The live sessions in other windows, read only when a collision or an
+	// unread window is shown (#250, #258).
+	note := worktreeSessionNotes(c, ws)
+	unreadMsg := unreadNote(ws, root, note) // #253
 	if len(entries) == 0 {
-		if out, has := withUnreadNote("", false, unreadNote); has {
+		if out, has := withUnreadNote("", false, unreadMsg); has {
 			fmt.Println(out)
 		}
 		return 0
@@ -704,13 +707,12 @@ func hookClaudeEdit(r io.Reader) int {
 	})...)
 
 	if len(graded) > 0 { // #250: name the live sessions in the other windows
-		note := worktreeSessionNotes(c, ws)
 		for i := range graded {
 			graded[i].entry.liveNote = note(graded[i].entry.otherWorktree)
 		}
 	}
 	out, has := claudeDecision(rel, graded, os.Getenv("WT_CLAUDE_HOOK_BLOCK") == "1")
-	if out, has = withUnreadNote(out, has, unreadNote); has {
+	if out, has = withUnreadNote(out, has, unreadMsg); has {
 		fmt.Println(out)
 	}
 	return 0

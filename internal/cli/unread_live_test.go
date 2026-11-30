@@ -1,0 +1,204 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eharriett0/wt/internal/config"
+	"github.com/eharriett0/wt/internal/coord"
+	"github.com/eharriett0/wt/internal/hooks"
+	"github.com/eharriett0/wt/internal/peers"
+)
+
+// #258: the note about a window wt could not read names the live session
+// working there, on every surface that names the window: wt can't see that
+// window's edits, so the session there is the one to ask. Window wb loses its
+// .git link (unread); a session is live in wb, this one in wa. With no
+// session credited to wb the note is unchanged, and with wb readable no
+// surface runs the listing.
+func TestUnreadWindow_namesItsLiveSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake claude is a shell script")
+	}
+	hermeticGitT(t)
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	for _, k := range []string{"WT_SKIP_COLLISION", "HOOK_DISABLE_MULTIWINDOW_CHECK", "WT_SESSION", "CODEX_SESSION_ID", "WT_WINDOW", "CLAUDE_CODE_EXECPATH", "WT_PEERS"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("WT_CLAUDE_HOOK_BLOCK", "0")
+	t.Setenv("WT_CODEX_HOOK_BLOCK", "0")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-self")
+
+	root, base := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	gitT(t, root, "init", "-q", "-b", "main")
+	gitT(t, root, "config", "user.email", "t@t.test")
+	gitT(t, root, "config", "user.name", "t")
+	writeT(t, root, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	gitT(t, root, "add", "-A")
+	gitT(t, root, "commit", "-qm", "base")
+	wa, wb := filepath.Join(base, "wa"), filepath.Join(base, "wb")
+	for _, w := range []string{"wa", "wb"} {
+		gitT(t, root, "worktree", "add", "-q", "-b", w, filepath.Join(base, w), "main")
+	}
+	writeT(t, wa, "notes.txt", "1\n2\n3\n4\nA 5\n6\n7\n8\n9\n")
+
+	bin := t.TempDir()
+	runs := filepath.Join(bin, "runs")
+	listing := func(withB bool) {
+		ps := []map[string]any{{"sessionId": "s-self", "name": "me", "status": "busy", "pid": 13, "cwd": base}}
+		if withB {
+			ps = append(ps, map[string]any{"sessionId": "s-b", "name": "api-worker", "status": "idle", "pid": 11, "cwd": base})
+		}
+		b, _ := json.Marshal(ps)
+		script := "#!/bin/sh\necho \"$*\" >> '" + runs + "'\ncat <<'EOF'\n" + string(b) + "\nEOF\n"
+		if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listing(true)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	origTimeout := peers.Timeout
+	peers.Timeout = 30 * time.Second
+	t.Cleanup(func() { peers.Timeout = origTimeout })
+	ran := func() int {
+		b, _ := os.ReadFile(runs)
+		return strings.Count(string(b), "\n")
+	}
+	logPath := filepath.Join(os.Getenv("HOME"), ".wt", "coordination", filepath.Base(root)+".jsonl")
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, r := range []coord.Record{
+		{ID: "p1", Kind: coord.KindPresence, Window: realPath(wb), Session: "s-b", Repo: "repo", TS: now},
+		{ID: "p2", Kind: coord.KindPresence, Window: realPath(wa), Session: "s-self", Repo: "repo", TS: now},
+	} {
+		if err := coord.Append(logPath, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	claude, _ := json.Marshal(map[string]any{"cwd": wa, "tool_name": "Edit", "tool_input": map[string]string{
+		"file_path": filepath.Join(wa, "notes.txt"), "old_string": "A 5\n", "new_string": "AA 5\n"}})
+	codex, _ := json.Marshal(map[string]any{"cwd": wa, "tool_name": "apply_patch", "tool_input": map[string]string{
+		"command": "*** Begin Patch\n*** Update File: notes.txt\n@@\n-A 5\n+AA 5\n*** End Patch\n"}})
+	turn := fmt.Sprintf(`{"cwd":%q,"hook_event_name":"UserPromptSubmit"}`, wa)
+	// Every surface that names an unread window, as wa reads them.
+	observe := func(t *testing.T) map[string]string {
+		t.Helper()
+		t.Chdir(wa)
+		s := map[string]string{}
+		capture := func(name string, f func()) {
+			peers.Reset()
+			out, errOut := captureOutputForTest(t, f)
+			s[name] = out + errOut
+		}
+		capture("status", func() { cmdStatus(nil) })
+		capture("status --json", func() { cmdStatus([]string{"--json"}) })
+		capture("status --blocking", func() { cmdStatus([]string{"--blocking"}) })
+		capture("check", func() { cmdCheck([]string{"notes.txt"}) })
+		capture("check --blocking", func() { cmdCheck([]string{"--blocking", "notes.txt"}) })
+		capture("check --json", func() { cmdCheck([]string{"--json", "notes.txt"}) })
+		capture("check pkg/new.go", func() { cmdCheck([]string{"pkg/new.go"}) })
+		c, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		peers.Reset()
+		s["MCP wt_check"], _ = mcpCheck(c, []string{"notes.txt"}, false, false)
+		peers.Reset()
+		s["MCP wt_check pkg/new.go"], _ = mcpCheck(c, []string{"pkg/new.go"}, false, false)
+		peers.Reset()
+		s["MCP wt_status"], _ = mcpStatus(c, false)
+		peers.Reset()
+		s["claude-edit"] = runHookCapture(t, hookClaudeEdit, string(claude))
+		peers.Reset()
+		s["codex-edit"] = runHookCapture(t, hookCodexEdit, string(codex))
+		capture("claude per-turn", func() { withStdinForTest(t, turn, func() { runHook([]string{"claude-context"}) }) })
+		capture("codex per-turn", func() { withStdinForTest(t, turn, func() { runHook([]string{"codex-context"}) }) })
+		capture("pre-push", func() { prePushRefs(t, wa, "wa", "wa-again") })
+		t.Chdir(wa)
+		capture("pre-commit", func() { hooks.HookPreCommit(c) })
+		return s
+	}
+	jsonSurfaces := map[string]bool{"status --json": true, "check --json": true, "MCP wt_check": true, "MCP wt_status": true}
+	// liveIn reads the live sessions the JSON gives wb.
+	liveIn := func(name, out string) []LiveSession {
+		var v struct {
+			Windows       []StatusWindow `json:"windows"`
+			UnreadWindows []UnreadWindow `json:"unread_windows"`
+		}
+		if err := json.Unmarshal([]byte(out[strings.Index(out, "{"):]), &v); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+		for _, w := range v.Windows {
+			if w.Worktree == wb {
+				return w.Live
+			}
+		}
+		for _, w := range v.UnreadWindows {
+			if w.Worktree == wb {
+				return w.Live
+			}
+		}
+		t.Fatalf("%s: wb isn't listed unread:\n%s", name, out)
+		return nil
+	}
+	const named = "(live: `api-worker`, idle; coordinate with SendMessage)"
+
+	if err := os.Remove(filepath.Join(wb, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	named1 := observe(t)
+	for name, out := range named1 {
+		switch {
+		case jsonSurfaces[name]:
+			if l := liveIn(name, out); len(l) != 1 || l[0].Name != "api-worker" || l[0].Status != "idle" || l[0].Session != "s-b" {
+				t.Errorf("%s: wb's live sessions %+v, want api-worker (idle, s-b)", name, l)
+			}
+		case !strings.Contains(out, "wb "+named) && !strings.Contains(out, "wb"+named):
+			t.Errorf("%s doesn't name wb's live session:\n%s", name, out)
+		}
+		if strings.Contains(out, "`me`") {
+			t.Errorf("%s names this session:\n%s", name, out)
+		}
+	}
+	// The UNREAD line too.
+	if st := named1["status"]; !strings.Contains(st, "⚠ UNREAD: ") || !strings.Contains(st, "its uncommitted edits are not compared "+named) {
+		t.Errorf("wt status's UNREAD line doesn't name wb's live session:\n%s", st)
+	}
+
+	// No session in wb: the note is as before.
+	listing(false)
+	for name, out := range observe(t) {
+		if jsonSurfaces[name] {
+			if l := liveIn(name, out); len(l) != 0 {
+				t.Errorf("control, %s: wb's live sessions %+v, want none", name, l)
+			}
+			continue
+		}
+		if strings.Contains(out, "live:") {
+			t.Errorf("control, %s names a session:\n%s", name, out)
+		}
+		if !strings.Contains(out, "window wb could not be read (") && !strings.Contains(out, "wb at "+wb) {
+			t.Errorf("control, %s doesn't name wb as before:\n%s", name, out)
+		}
+	}
+
+	// wb readable again: no window is unread, and nothing runs the listing.
+	writeT(t, wb, ".git", "gitdir: "+filepath.Join(root, ".git", "worktrees", "wb")+"\n")
+	listing(true)
+	before := ran()
+	for name, out := range observe(t) {
+		if strings.Contains(out, "could not be read") {
+			t.Errorf("wb readable, %s still names it unread:\n%s", name, out)
+		}
+	}
+	if n := ran() - before; n != 0 {
+		t.Errorf("no window unread and no collision, the listing ran %d time(s), want none", n)
+	}
+}

@@ -915,7 +915,7 @@ func applyMaxAgeOverride(c *config.Config, v string) {
 // renderBlockingGate prints ONLY the HIGH-risk overlaps and returns exit 3 when
 // any exist (0 otherwise) — `wt status --blocking` as a scriptable gate (#47),
 // mirroring check's exit-3 contract. Reuses the normal HIGH render.
-func renderBlockingGate(graded []StatusOverlap, ws []collide.Window, live map[string]collide.WindowLiveness) int {
+func renderBlockingGate(graded []StatusOverlap, ws []collide.Window, live map[string]collide.WindowLiveness, note sessionNote) int {
 	var high []StatusOverlap
 	for _, o := range graded {
 		if o.Category == CatBlocking {
@@ -924,7 +924,7 @@ func renderBlockingGate(graded []StatusOverlap, ws []collide.Window, live map[st
 	}
 	unread := collide.UnreadWindows(ws, "") // #253: named, never blocking
 	if len(unread) > 0 {
-		ui.Warn("%s", collide.UnreadNote(unread))
+		ui.Warn("%s", collide.UnreadNoteWith(unread, note)) // #258
 	}
 	if len(high) == 0 {
 		ui.OK("no HIGH-risk collisions %s", windowScope(len(ws), len(unread)))
@@ -960,8 +960,11 @@ func statusReport(c *config.Config, asJSON, blocking bool) int {
 	active, benign := collide.PartitionOverlaps(ov, live)
 	graded := gradeStatusOverlaps(c, ws, active)
 
+	// An unread window's live sessions, read only when one is shown (#258).
+	find := worktreeSessions(c, ws)
+	note := sessionNote(func(wt string) string { return collisionNote(find(wt)) })
 	if blocking {
-		return renderBlockingGate(graded, ws, live)
+		return renderBlockingGate(graded, ws, live, note)
 	}
 	if asJSON {
 		return renderStatusJSON(c, ws, graded, len(benign))
@@ -976,7 +979,7 @@ func statusReport(c *config.Config, asJSON, blocking bool) int {
 		fmt.Println(line)
 		fmt.Println("   " + ui.Dim(w.Worktree))
 		if w.Unread != "" { // #253: never "(no changes)"
-			fmt.Println("   " + ui.Yellow("⚠ UNREAD: "+w.Unread+": "+collide.UnreadScope(w)))
+			fmt.Println("   " + ui.Yellow("⚠ UNREAD: "+w.Unread+": "+collide.UnreadScope(w)+note(w.Worktree)))
 		}
 		if len(w.Touched) == 0 {
 			if w.Unread == "" {
@@ -997,7 +1000,7 @@ func statusReport(c *config.Config, asJSON, blocking bool) int {
 
 	unread := collide.UnreadWindows(ws, "") // #253
 	if len(unread) > 0 {
-		ui.Warn("%s", collide.UnreadNote(unread))
+		ui.Warn("%s", collide.UnreadNoteWith(unread, note)) // #258
 	}
 	if len(ov) == 0 {
 		if len(unread) > 0 {
@@ -1528,6 +1531,10 @@ func cmdCheck(args []string) int {
 		// nothing in the repo is a fuzzy basename/suffix search.
 		args := resolveCheckArgs(paths, root, cwdArgBase(root), ws)
 		unread := collide.UnreadWindows(ws, root) // #253: named, never blocking
+		// The live sessions in other windows, read once a command and only
+		// when a collision or an unread window is shown (#250, #258).
+		find := worktreeSessions(c, ws)
+		note := sessionNote(func(wt string) string { return collisionNote(find(wt)) })
 		// #201: a path no worktree of this repository holds has nothing to check;
 		// "clear" would be a claim about nothing. Not even --allow-missing makes it
 		// checkable.
@@ -1544,7 +1551,7 @@ func cmdCheck(args []string) int {
 			if unknown := unknownCheckPaths(args, ws); len(unknown) > 0 {
 				// #253 review: an unread window may be the one creating it.
 				if len(unread) > 0 {
-					ui.Warn("%s", collide.UnreadNote(unread))
+					ui.Warn("%s", collide.UnreadNoteWith(unread, note))
 				}
 				ui.Err("wt check: no such path(s) — refusing to report 'clear' for path(s) that don't exist, aren't tracked, and %s is touching: %s. (typo, or zsh didn't word-split a $var? checking a path you're about to CREATE, or one that's deleted/on another branch? re-run with --allow-missing.)", noWindowTouching(len(unread)), strings.Join(unknown, ", "))
 				return 64
@@ -1553,16 +1560,16 @@ func cmdCheck(args []string) int {
 		entries := buildCheckReport(c, ws, root, checkQueries(args))
 		noBase := !gitx.BaseResolves(root, c.Base) // #247
 		if asJSON {
-			return renderCheckJSON(entries, includeStale, noBase, unread)
+			return renderCheckJSON(entries, includeStale, noBase, unread, find)
 		}
 		if noBase {
 			ui.Warn("%s", collide.NoBaseNote(c.Base))
 		}
 		if len(unread) > 0 {
-			ui.Warn("%s", collide.UnreadNote(unread))
+			ui.Warn("%s", collide.UnreadNoteWith(unread, note))
 		}
 		if len(entries) > 0 {
-			annotateLive(entries, worktreeSessionNotes(c, ws)) // #250
+			annotateLive(entries, note) // #250
 		}
 		if blocking {
 			return renderCheckBlocking(entries, paths, len(unread))

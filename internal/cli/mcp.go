@@ -269,6 +269,7 @@ func mcpStatus(c *config.Config, blocking bool) (string, bool) {
 	active, benign := collide.PartitionOverlaps(ov, live)
 	graded := gradeStatusOverlaps(c, ws, active)
 	p := buildStatusPayload(ws, graded, len(benign))
+	nameUnreadLive(&p, ws, worktreeSessions(c, ws)) // #258
 	p.Session, p.OtherSessions, p.SessionsUnread = statusSessions(c, time.Now())
 	if blocking {
 		kept := p.Overlaps[:0]
@@ -313,15 +314,16 @@ func mcpCheck(c *config.Config, paths []string, includeStale, allowMissing bool)
 				"aren't tracked, and " + noWindowTouching(len(unread)) + " is touching: " + strings.Join(unk, ", ") +
 				" (typo? or a path you're about to CREATE — re-call with include_missing:true)."
 			if len(unread) > 0 { // #253 review: an unread window may be the one creating it
-				msg += " " + collide.UnreadNote(unread)
+				msg += " " + collide.UnreadNoteWith(unread, worktreeSessionNotes(c, ws)) // #258
 			}
 			return msg, true
 		}
 	}
 	entries := buildCheckReport(c, ws, root, checkQueries(args))
 	p := buildCheckPayload(entries, includeStale)
-	p.BaseUnresolved = !gitx.BaseResolves(root, c.Base)                     // #247
-	p.UnreadWindows = unreadWindowsPayload(collide.UnreadWindows(ws, root)) // #253
+	p.BaseUnresolved = !gitx.BaseResolves(root, c.Base) // #247
+	// #253: unread windows named, each with its live sessions (#258).
+	p.UnreadWindows = unreadWindowsPayload(collide.UnreadWindows(ws, root), worktreeSessions(c, ws))
 	return jsonText(p), false
 }
 

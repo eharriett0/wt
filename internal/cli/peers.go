@@ -11,6 +11,7 @@ import (
 	"github.com/eharriett0/wt/internal/collide"
 	"github.com/eharriett0/wt/internal/config"
 	"github.com/eharriett0/wt/internal/coord"
+	"github.com/eharriett0/wt/internal/hooks"
 	"github.com/eharriett0/wt/internal/peers"
 )
 
@@ -24,12 +25,20 @@ var livePeers = peers.Live
 // the other window). Annotation only.
 type sessionNote func(worktree string) string
 
-// worktreeSessionNotes is the sessionNote wt uses. On first use it reads the
-// listing and this repository's coordination log once: the callers ask only
-// when they have another window's collision to show. A window of ws whose
-// listed path is not this repository's work tree gets none: its path may
-// resolve to another window's, whose sessions aren't its (#257 round 7).
+// worktreeSessionNotes is the sessionNote wt uses: worktreeSessions,
+// rendered by collisionNote.
 func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
+	find := worktreeSessions(c, ws)
+	return func(wt string) string { return collisionNote(find(wt)) }
+}
+
+// worktreeSessions finds the live sessions working in a worktree. On first
+// use it reads the listing and this repository's coordination log once: the
+// callers ask only when they have another window's collision, or an unread
+// window (#258), to show. A window of ws whose listed path is not this
+// repository's work tree gets none: its path may resolve to another
+// window's, whose sessions aren't its (#257 round 7).
+func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree string) []peers.Peer {
 	var once sync.Once
 	var by map[string][]peers.Peer
 	notOurs, ours := map[string]bool{}, map[string]bool{}
@@ -43,9 +52,9 @@ func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
 	for p := range ours {
 		delete(notOurs, p)
 	}
-	return func(wt string) string {
+	return func(wt string) []peers.Peer {
 		if wt == "" || notOurs[wt] {
-			return ""
+			return nil
 		}
 		once.Do(func() {
 			live, ok := livePeers()
@@ -67,7 +76,22 @@ func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
 			// was named on its own old window).
 			by = sessionsByWindow(recs, live, map[string]bool{self.Session: true, os.Getenv("CLAUDE_CODE_SESSION_ID"): true}, now)
 		})
-		return collisionNote(by[realPath(wt)])
+		return by[realPath(wt)]
+	}
+}
+
+// unreadNote is collide.UnreadNoteWith for the windows of ws other than self
+// git could not read, each named with its live sessions (#258); note is the
+// command's own, so a command with a collision too reads the listing once.
+func unreadNote(ws []collide.Window, self string, note sessionNote) string {
+	return collide.UnreadNoteWith(collide.UnreadWindows(ws, self), note)
+}
+
+// The pre-push and pre-commit hooks name an unread window's live sessions
+// the same way (#258); the hooks package can't reach the listing itself.
+func init() {
+	hooks.UnreadLive = func(c *config.Config, ws []collide.Window) func(string) string {
+		return worktreeSessionNotes(c, ws)
 	}
 }
 

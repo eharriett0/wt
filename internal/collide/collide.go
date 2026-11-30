@@ -1102,13 +1102,27 @@ func UnreadWindows(ws []Window, self string) []Window {
 // read (#253): who, git's reason, and that their uncommitted edits are not
 // compared, so a clear is only about the windows that were read. "" for none.
 // It never blocks: an unread window can't be tied to any path.
-func UnreadNote(unread []Window) string {
+func UnreadNote(unread []Window) string { return UnreadNoteWith(unread, nil) }
+
+// UnreadNoteWith is UnreadNote naming, after each window, the live sessions
+// working in its worktree: live(worktree) is a suffix such as " (live:
+// `api-worker`, idle; coordinate with SendMessage)", or "" (#258). wt can't
+// see an unread window's edits, so the session there is the one that knows
+// them. live is asked only for an unread window, so a command with none reads
+// no listing; nil names none.
+func UnreadNoteWith(unread []Window, live func(worktree string) string) string {
+	who := func(w Window) string {
+		if live == nil {
+			return w.Label()
+		}
+		return w.Label() + live(w.Worktree)
+	}
 	switch len(unread) {
 	case 0:
 		return ""
 	case 1:
 		w := unread[0]
-		note := fmt.Sprintf("window %s could not be read (%s): %s.", w.Label(), w.Unread, UnreadScope(w))
+		note := fmt.Sprintf("window %s could not be read (%s): %s.", who(w), w.Unread, UnreadScope(w))
 		if strings.HasPrefix(w.Unread, "git status: ") { // git's own failure, not gitx.ErrGitDirOnly
 			note += fmt.Sprintf(" Run `git status` in %s.", w.Worktree)
 		}
@@ -1116,7 +1130,7 @@ func UnreadNote(unread []Window) string {
 	}
 	parts := make([]string, len(unread))
 	for i, w := range unread {
-		parts[i] = fmt.Sprintf("%s at %s (%s)", w.Label(), w.Worktree, w.Unread)
+		parts[i] = fmt.Sprintf("%s at %s (%s)", who(w), w.Worktree, w.Unread)
 	}
 	return fmt.Sprintf("%d windows could not be read: %s. Edits wt could not read there are not compared.", len(unread), strings.Join(parts, "; "))
 }

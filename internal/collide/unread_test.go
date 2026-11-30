@@ -37,6 +37,44 @@ func TestUnreadWindows(t *testing.T) {
 	}
 }
 
+// #258: each unread window is named with the live sessions working there;
+// the lookup is asked only for those windows, and one naming none (or no
+// lookup) leaves the note as UnreadNote writes it. Pure.
+func TestUnreadNoteWith(t *testing.T) {
+	wb := Window{Worktree: "/r/wb", Branch: "wb", Unread: "git status: fatal: bad object HEAD"}
+	wc := Window{Worktree: "/r/wc", Branch: "wc", Unread: "git status: fatal: index file open failed"}
+	var asked []string
+	live := func(wt string) string {
+		asked = append(asked, wt)
+		if wt == "/r/wb" {
+			return " (live: `api-worker`, idle; coordinate with SendMessage)"
+		}
+		return ""
+	}
+	if got := UnreadNoteWith(nil, live); got != "" || len(asked) != 0 {
+		t.Errorf("no unread window: %q, asked %v; want empty, nothing asked", got, asked)
+	}
+	one := UnreadNoteWith([]Window{wb}, live)
+	if !strings.HasPrefix(one, "window wb (live: `api-worker`, idle; coordinate with SendMessage) could not be read (") {
+		t.Errorf("one window: %q, want its live session after its name", one)
+	}
+	two := UnreadNoteWith([]Window{wb, wc}, live)
+	if !strings.Contains(two, "wb (live: `api-worker`, idle; coordinate with SendMessage) at /r/wb") || !strings.Contains(two, "; wc at /r/wc (") {
+		t.Errorf("two windows: %q, want wb's session named and wc's note unchanged", two)
+	}
+	if strings.Join(asked, ",") != "/r/wb,/r/wb,/r/wc" {
+		t.Errorf("asked %v, want only the unread windows' worktrees", asked)
+	}
+	for _, ws := range [][]Window{{wc}, {wb, wc}} {
+		if got, want := UnreadNoteWith(ws, nil), UnreadNote(ws); got != want {
+			t.Errorf("no lookup: %q, want UnreadNote's %q", got, want)
+		}
+	}
+	if got, want := UnreadNoteWith([]Window{wc}, live), UnreadNote([]Window{wc}); got != want {
+		t.Errorf("no session in wc: %q, want UnreadNote's %q", got, want)
+	}
+}
+
 func TestUnreadNote(t *testing.T) {
 	wb := Window{Worktree: "/r/wb", Branch: "wb", Unread: "git status: fatal: bad object HEAD"}
 	wc := Window{Worktree: "/r/wc", Branch: "wc", Issue: "7", Unread: "git status: fatal: index file open failed"}
