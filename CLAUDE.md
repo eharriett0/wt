@@ -183,12 +183,21 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   a sibling an old path was left symlinked to, it was taken for the
   sibling, its committed overlap dropped and it went unnamed). A gitfile into
   `<common>/worktrees` naming no admin dir (`isAdminDir`) says so. ⚠ Known (#261): a worktree moved
-  onto a SIBLING's old path is listed there as the sibling. From inside it,
-  that window is named with none of its edits compared, and no entry is
-  taken for this checkout: windows are told apart by path, and two at one
-  path read this checkout's ranges at the sibling's commit (round 7, a
-  false HIGH; on v0.1.43 the sibling was taken for this window, a silent
-  clear). `Window.NotOurs()` lets the cli leave such a window's path out of
+  onto a SIBLING's old path is listed there as the sibling. From inside it
+  (that path exactly as git gives it), that linked window is named with
+  none of its edits compared, and no entry is taken for this checkout:
+  windows are told apart by path, and two at one path read this
+  checkout's ranges at the sibling's commit (round 7, a false HIGH; on
+  v0.1.43 the sibling was taken for this window, a silent clear). Never
+  the main entry found elsewhere: from inside it the holder rule reads it
+  (round 8). A path git itself lists for two windows or more (after `git
+  worktree repair` in that layout; the main checkout moved onto a deleted
+  worktree's path) is read only as the window its `.git` leads to
+  (`sharedPaths`, `pathOwner`: HEAD's branch, or a detached HEAD's
+  commit); any other there is named with none of its edits compared
+  (round 8: keyed by path, the main checkout was graded at the other's
+  commit, and after a repair the moved worktree was hidden from every
+  window). `Window.NotOurs()` lets the cli leave such a window's path out of
   `worktreeRoots` (a path under it is no repository path), its TODO list
   and its session notes (round 7). ⚠ Known: a
   directory holding a symlinked `.git` AND an old copy of the files reads as

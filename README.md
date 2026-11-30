@@ -158,7 +158,9 @@ quiets it). A worktree whose recorded directory now holds another checkout
 (a path reused after a move, by another repository or another worktree of
 this one), and a main checkout git lists by the directory holding its
 `.git` while the checkout is elsewhere (a symlinked `.git`), are read the
-same way: named, their commits compared, never the other checkout's files.
+same way: named, their commits compared, never the other checkout's files
+(one git lists at the same path as another window is named with none of
+its edits compared, since wt tells windows apart by path; #261).
 From inside such a checkout, it reads itself (a worktree moved by hand,
 when its old path is gone or left with no files but hidden ones such as a
 `.DS_Store`; never a locked one, whose
