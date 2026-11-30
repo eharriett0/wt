@@ -183,9 +183,14 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   a sibling an old path was left symlinked to, it was taken for the
   sibling, its committed overlap dropped and it went unnamed). A gitfile into
   `<common>/worktrees` naming no admin dir (`isAdminDir`) says so. ⚠ Known (#261): a worktree moved
-  onto a SIBLING's old path is listed there as the sibling, and from inside
-  it that entry is taken for this window, as before #257: windows are told
-  apart by path. ⚠ Known: a
+  onto a SIBLING's old path is listed there as the sibling. From inside it,
+  that window is named with none of its edits compared, and no entry is
+  taken for this checkout: windows are told apart by path, and two at one
+  path read this checkout's ranges at the sibling's commit (round 7, a
+  false HIGH; on v0.1.43 the sibling was taken for this window, a silent
+  clear). `Window.NotOurs()` lets the cli leave such a window's path out of
+  `worktreeRoots` (a path under it is no repository path), its TODO list
+  and its session notes (round 7). ⚠ Known: a
   directory holding a symlinked `.git` AND an old copy of the files reads as
   that copy from elsewhere; git records nothing that tells them apart. `statusMissed` counts a `<path>: <text>` line only when
   that path's first component exists in the window or in a submodule
