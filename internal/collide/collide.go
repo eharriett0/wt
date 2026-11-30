@@ -99,11 +99,15 @@ func Scan(c *config.Config) ([]Window, error) {
 	// per-worktree git errors stay swallowed, as before.
 	ws := make([]Window, len(paths))
 	// #257: a linked worktree's .git must point back into this repository's
-	// worktrees admin directory; read once, only when there is one to check.
+	// worktrees admin directory.
 	var adminDir string
 	if len(paths) > 1 {
-		if common, err := gitx.CommonDir(); err == nil {
-			adminDir = realPath(filepath.Join(common, "worktrees"))
+		common := c.CommonDir
+		if common == "" {
+			common, _ = gitx.CommonDir()
+		}
+		if common != "" {
+			adminDir = filepath.Join(common, "worktrees")
 		}
 	}
 	sem := make(chan struct{}, scanWorkers())
@@ -195,14 +199,15 @@ const ErrNoGitLink = "its .git link is missing, so git can't read it as its own 
 // ErrMainElsewhere is the unread reason of a main entry whose directory holds
 // the repository's .git and none of its commit's files (#257): the checkout
 // using that .git is elsewhere (a symlinked .git), and git does not say where.
-const ErrMainElsewhere = "its directory holds only the repository's .git; the checkout using it is elsewhere (a symlinked .git?), and git doesn't say where"
+const ErrMainElsewhere = "its directory holds the repository's .git but none of its files; the checkout is elsewhere, likely through a symlinked .git, and git doesn't say where"
 
 // foreignCheckout is the unread reason of a linked worktree whose directory
 // is not this repository's work tree (#257): its .git is a directory (another
 // repository, at a path reused after a move), not a file at all (a symlink
 // loop), or a gitfile pointing outside adminDir (this repository's worktrees
-// admin directory). "" when it points into adminDir, or when it can't tell
-// (adminDir unknown, the file unreadable: git then reads it as before).
+// admin directory, compared as a directory, not by spelling). "" when it
+// points into adminDir, or when it can't tell (adminDir unknown, the file
+// unreadable: git then reads it as before).
 func foreignCheckout(p, adminDir string) string {
 	if adminDir == "" {
 		return ""
@@ -214,10 +219,10 @@ func foreignCheckout(p, adminDir string) string {
 		return "its .git is a symlink loop, not a link into this repository"
 	case err != nil:
 		return ""
-	case fi.IsDir() && filepath.Dir(realPath(dotGit)) == adminDir:
+	case fi.IsDir() && sameDir(filepath.Dir(realPath(dotGit)), adminDir):
 		return "" // a .git symlinked to its own admin directory: git reads it as ours
 	case fi.IsDir():
-		return "its .git is a directory, not a link into this repository (another repository's checkout at a reused path?)"
+		return "its .git is a directory, not a link into this repository"
 	}
 	b, err := os.ReadFile(dotGit)
 	if err != nil {
@@ -232,10 +237,19 @@ func foreignCheckout(p, adminDir string) string {
 	if !filepath.IsAbs(gd) {
 		gd = filepath.Join(p, gd)
 	}
-	if realPath(filepath.Dir(gd)) != adminDir {
-		return "its .git points to " + gd + ", not into this repository's worktrees (another repository's worktree at a reused path?)"
+	if !sameDir(filepath.Dir(gd), adminDir) {
+		return "its .git points to " + gd + ", not into this repository's worktrees"
 	}
 	return ""
+}
+
+// sameDir reports whether a and b name one existing directory, however each
+// is spelled: through a symlink, or in another case where the filesystem
+// folds it (#257).
+func sameDir(a, b string) bool {
+	fa, ea := os.Stat(a)
+	fb, eb := os.Stat(b)
+	return ea == nil && eb == nil && os.SameFile(fa, fb)
 }
 
 // mainElsewhere reports whether the main entry's directory p holds the

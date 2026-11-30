@@ -203,7 +203,9 @@ func TestScan_symlinkedMainGit(t *testing.T) {
 // a .git that is no gitfile, and a .git symlink loop. Controls, read as
 // before: a healthy worktree, one whose .git is a symlink to its own admin
 // directory, one whose gitfile names it by a relative path, one whose
-// gitfile names it through a symlink, and the main checkout itself.
+// gitfile names it through a symlink, one whose gitfile spells it in
+// another case (where the filesystem folds case), and the main checkout
+// itself.
 func TestScan_reusedWorktreePath(t *testing.T) {
 	offlineGH(t)
 	t.Setenv("HOME", t.TempDir())
@@ -218,7 +220,7 @@ func TestScan_reusedWorktreePath(t *testing.T) {
 		gitT(t, d, "commit", "-qm", "base")
 	}
 	at := func(n string) string { return filepath.Join(dirs, n) }
-	for _, n := range []string{"ok", "selflink", "relative", "aliased", "repo", "linked", "garbage", "loop"} {
+	for _, n := range []string{"ok", "selflink", "relative", "aliased", "cased", "repo", "linked", "garbage", "loop"} {
 		gitT(t, root, "worktree", "add", "-q", "-b", n, at(n), "main")
 	}
 	writeT(t, at("ok"), "ok.txt", "ok's edit\n")
@@ -241,6 +243,17 @@ func TestScan_reusedWorktreePath(t *testing.T) {
 	}
 	writeT(t, at("aliased"), ".git", "gitdir: "+filepath.Join(alias, "worktrees", "aliased")+"\n")
 	writeT(t, at("aliased"), "alias.txt", "aliased's edit\n")
+	upper := strings.ToUpper(root)
+	folds := false
+	if a, err := os.Stat(root); err == nil && upper != root {
+		if b, err := os.Stat(upper); err == nil {
+			folds = os.SameFile(a, b)
+		}
+	}
+	if folds {
+		writeT(t, at("cased"), ".git", "gitdir: "+filepath.Join(upper, ".git", "worktrees", "cased")+"\n")
+	}
+	writeT(t, at("cased"), "cased.txt", "cased's edit\n")
 	// Each reused path's worktree committed line 5 of notes.txt, then moved.
 	for _, n := range []string{"repo", "linked", "garbage", "loop"} {
 		writeT(t, at(n), "notes.txt", "1\n2\n3\n4\n"+n+" 5\n6\n7\n8\n9\n")
@@ -276,7 +289,7 @@ func TestScan_reusedWorktreePath(t *testing.T) {
 	if w, ok := windowAt(ws, at("ok")); !ok || w.Unread != "" || !hasFile(w.Touched, "ok.txt") {
 		t.Errorf("healthy worktree: %+v (listed %v), want read, with its edit", w, ok)
 	}
-	for n, f := range map[string]string{"selflink": "self.txt", "relative": "rel.txt", "aliased": "alias.txt"} {
+	for n, f := range map[string]string{"selflink": "self.txt", "relative": "rel.txt", "aliased": "alias.txt", "cased": "cased.txt"} {
 		if w, ok := windowAt(ws, at(n)); !ok || w.Unread != "" || !hasFile(w.Touched, f) {
 			t.Errorf("worktree %s, its .git a link into this repository: %+v (listed %v), want read, with its edit", n, w, ok)
 		}
