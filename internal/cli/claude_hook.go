@@ -704,7 +704,7 @@ func hookClaudeEdit(r io.Reader) int {
 	})...)
 
 	if len(graded) > 0 { // #250: name the live sessions in the other windows
-		note := worktreeSessionNotes(c)
+		note := worktreeSessionNotes(c, ws)
 		for i := range graded {
 			graded[i].entry.liveNote = note(graded[i].entry.otherWorktree)
 		}

@@ -417,6 +417,11 @@ func TestScan_reusedWorktreePath(t *testing.T) {
 	if _, out := checkFrom(t, at("ok"), "notes.txt"); !strings.Contains(out, "← symsib [") || !strings.Contains(out, "symsib at "+at("symsib")) {
 		t.Errorf("wt check notes.txt inside ok: want symsib named and its line 5 compared:\n%s", out)
 	}
+	// A path under a reused path is no repository path of ours: refused as
+	// outside every worktree (round 7: read as notes.txt, it was HIGH).
+	if code, out := checkFrom(t, root, filepath.Join(at("repo"), "notes.txt")); code != 64 {
+		t.Errorf("wt check <reused path>/notes.txt: exit %d, want 64 (outside every worktree):\n%s", code, out)
+	}
 }
 
 // #257 review: a checkout whose .git is a symlink to a HEALTHY checkout's
@@ -676,5 +681,58 @@ func TestScan_worktreeListedInAnotherCase(t *testing.T) {
 		if code, out := checkFrom(t, x, "notes.txt"); code != 0 {
 			t.Errorf("wt check notes.txt inside the partly unread worktree: exit %d, want 0 (its own edit):\n%s", code, out)
 		}
+	}
+}
+
+// #261's layout: worktree x commits line 5 and is moved by hand; worktree y
+// is moved by hand onto x's old path. From inside that path, x (listed
+// there) is named with none of its edits compared, and is never conflated
+// with this checkout (round 7: both windows at one path, this checkout's
+// ranges were read at x's commit, a false HIGH). From the main checkout, x
+// is read at its head as before.
+func TestScan_movedOntoSiblingsOldPath(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WT_SKIP_COLLISION", "")
+	root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	gitT(t, root, "init", "-q", "-b", "main")
+	gitT(t, root, "config", "user.email", "t@t.test")
+	gitT(t, root, "config", "user.name", "t")
+	writeT(t, root, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	gitT(t, root, "add", "-A")
+	gitT(t, root, "commit", "-qm", "base")
+	x, y := filepath.Join(dirs, "x"), filepath.Join(dirs, "y")
+	for _, n := range []string{"x", "y"} {
+		gitT(t, root, "worktree", "add", "-q", "-b", n, filepath.Join(dirs, n), "main")
+	}
+	writeT(t, x, "notes.txt", "1\n2\n3\n4\nx 5\n6\n7\n8\n9\n")
+	gitT(t, x, "commit", "-qam", "x")
+	if err := os.Rename(x, x+"-new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(y, x); err != nil {
+		t.Fatal(err)
+	}
+	writeT(t, x, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\ny 9\n")
+	ws := scanFrom(t, x)
+	var atRoot []collide.Window
+	for _, w := range ws {
+		if w.Worktree == x {
+			atRoot = append(atRoot, w)
+		}
+	}
+	if len(atRoot) != 1 || atRoot[0].Branch != "x" || atRoot[0].Unread == "" || atRoot[0].ReadAt != "" || len(atRoot[0].Touched) != 0 || collide.NotCompared(atRoot[0]) != "all" {
+		t.Errorf("from inside the moved-onto path, windows at it: %+v, want x alone, named, none of its edits compared", atRoot)
+	}
+	if code, out := checkFrom(t, x, "notes.txt"); code != 0 || !strings.Contains(out, "window x could not be read") {
+		t.Errorf("wt check notes.txt there (line 9, x committed line 5): exit %d, want 0 with x named:\n%s", code, out)
+	}
+	// From the main checkout, x is read at its head: main's line 5 collides.
+	writeT(t, root, "notes.txt", "1\n2\n3\n4\nmain 5\n6\n7\n8\n9\n")
+	if w, ok := windowAt(scanFrom(t, root), x); !ok || w.ReadAt == "" || !hasFile(w.Touched, "notes.txt") {
+		t.Errorf("from the main checkout, x: %+v (listed %v), want read at its head", w, ok)
+	}
+	if code, out := checkFrom(t, root, "notes.txt"); code == 0 {
+		t.Errorf("wt check notes.txt from the main checkout: exit 0, want x's line 5 to collide:\n%s", out)
 	}
 }

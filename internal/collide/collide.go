@@ -59,6 +59,12 @@ type Window struct {
 	notOurs bool
 }
 
+// NotOurs reports whether w's listed path is not this repository's work tree
+// there (#257): the files there are another checkout's, so nothing keyed by
+// that path (a repo path under it, its sessions, its TODO list) is this
+// window's (round 7).
+func (w Window) NotOurs() bool { return w.notOurs }
+
 // Label is a short human identifier for a window.
 func (w Window) Label() string {
 	if w.Issue != "" {
@@ -466,6 +472,19 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 			return
 		}
 	}
+	// #261: this checkout's own path is listed as ANOTHER window's (a
+	// worktree moved onto a sibling's old path). Windows are told apart by
+	// path, so that window's commits would be graded as this checkout's: it
+	// is named, none of its edits compared (#253's rule), and no entry is
+	// taken for this checkout (round 7: two windows at one path read this
+	// checkout's ranges at the other's commit, a false block, and the
+	// per-turn banner dropped a real overlap).
+	for i := range ws {
+		if ws[i].notOurs && ws[i].Worktree == root {
+			ws[i].Touched, ws[i].ReadAt, ws[i].CommitsUnread = nil, "", true
+			return
+		}
+	}
 	// Listed in another spelling of this directory (a case-folding volume:
 	// git keeps the case it was given, round 5): the entry that IS this
 	// directory is this window, read or not (round 6: a partly unread one
@@ -497,8 +516,9 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 	// mount point; round 2: a copy of a healthy worktree took that
 	// worktree's window; round 4: a copy of one that lost its .git did).
 	// ⚠ Known (#261): when the path this checkout is at is listed as
-	// ANOTHER worktree's (one moved onto a sibling's old path), that entry
-	// is taken for this one, as before #257; windows are told apart by path.
+	// ANOTHER worktree's (one moved onto a sibling's old path), that window
+	// is named above with none of its edits compared; windows are told
+	// apart by path.
 	holder := ""
 	if rg := realPath(gitDir); filepath.Base(rg) == ".git" {
 		holder = filepath.Dir(rg)

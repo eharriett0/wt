@@ -322,7 +322,7 @@ func hookOverlapMessage(c *config.Config) (string, bool) {
 	// Graded the way `wt check` grades from THIS window (#182) — the banner used
 	// to run its own all-windows grade and said HIGH where check said low.
 	overlaps, current := agentContextOverlaps(c, ws, root), collide.LabelForWorktree(ws, root)
-	msg, has := codexContextMessage(overlaps, current, labelSessionNotes(ws, current, overlaps, worktreeSessionNotes(c)))
+	msg, has := codexContextMessage(overlaps, current, labelSessionNotes(ws, current, overlaps, worktreeSessionNotes(c, ws)))
 	if note := collide.UnreadNote(collide.UnreadWindows(ws, root)); note != "" { // #253
 		if has {
 			msg += "\n"
@@ -737,7 +737,7 @@ func hookCodexEdit(r io.Reader) int {
 		}
 	}
 	if len(high) > 0 { // #250: name the live sessions in the other windows
-		note := worktreeSessionNotes(c)
+		note := worktreeSessionNotes(c, ws)
 		for i := range high {
 			high[i].entry.liveNote = note(high[i].entry.otherWorktree)
 		}
