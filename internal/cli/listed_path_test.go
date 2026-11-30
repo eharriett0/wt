@@ -955,48 +955,61 @@ func TestScan_mainMovedOntoWorktreePath(t *testing.T) {
 	offlineGH(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WT_SKIP_COLLISION", "")
-	base := realDir(t, t.TempDir())
-	m, a := filepath.Join(base, "m"), filepath.Join(base, "A")
-	if err := os.Mkdir(m, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	gitT(t, m, "init", "-q", "-b", "main")
-	gitT(t, m, "config", "user.email", "t@t.test")
-	gitT(t, m, "config", "user.name", "t")
-	writeT(t, m, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
-	gitT(t, m, "add", "-A")
-	gitT(t, m, "commit", "-qm", "base")
-	gitT(t, m, "worktree", "add", "-q", "-b", "z", a, "main")
-	z := a + "2"
-	if err := os.Rename(a, z); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(m, a); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(a, m); err != nil {
-		t.Fatal(err)
-	}
-	writeT(t, a, "notes.txt", "1\n2\n3\n4\nmain 5\n6\n7\n8\n9\n")
-	writeT(t, z, "notes.txt", "1\n2\n3\n4\nz 5\n6\n7\n8\n9\n")
-	ws := scanFrom(t, z)
-	if w, ok := windowAt(ws, z); !ok || w.Unread != "" || w.Branch != "z" {
-		t.Errorf("from z's new place, its own window: %+v (listed %v), want read as itself", w, ok)
-	}
-	mains := 0
-	for _, w := range ws {
-		if w.Branch == "main" {
-			mains++
-			if w.Unread != "" || !hasFile(w.Touched, "notes.txt") {
-				t.Errorf("from z's new place, the main checkout: %+v, want read, with its edit", w)
+	// Detached too: both at one commit, the branch can't tell main from z,
+	// and the admin record alone never names main (round 11's mutations).
+	for _, detached := range []bool{false, true} {
+		t.Run(map[bool]string{false: "branches", true: "both detached"}[detached], func(t *testing.T) {
+			base := realDir(t, t.TempDir())
+			m, a := filepath.Join(base, "m"), filepath.Join(base, "A")
+			if err := os.Mkdir(m, 0o755); err != nil {
+				t.Fatal(err)
 			}
-		}
-	}
-	if mains != 1 {
-		t.Errorf("from z's new place, main windows: %d, want 1: %+v", mains, ws)
-	}
-	if code, out := checkFrom(t, z, "notes.txt"); code == 0 {
-		t.Errorf("wt check notes.txt from z's new place: exit 0, want main's line 5 to collide:\n%s", out)
+			gitT(t, m, "init", "-q", "-b", "main")
+			gitT(t, m, "config", "user.email", "t@t.test")
+			gitT(t, m, "config", "user.name", "t")
+			writeT(t, m, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+			gitT(t, m, "add", "-A")
+			gitT(t, m, "commit", "-qm", "base")
+			zBranch := "z"
+			if detached {
+				gitT(t, m, "worktree", "add", "-q", "--detach", a, "main")
+				gitT(t, m, "checkout", "-q", "--detach")
+				zBranch = "HEAD"
+			} else {
+				gitT(t, m, "worktree", "add", "-q", "-b", "z", a, "main")
+			}
+			z := a + "2"
+			if err := os.Rename(a, z); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(m, a); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(a, m); err != nil {
+				t.Fatal(err)
+			}
+			writeT(t, a, "notes.txt", "1\n2\n3\n4\nmain 5\n6\n7\n8\n9\n")
+			writeT(t, z, "notes.txt", "1\n2\n3\n4\nz 5\n6\n7\n8\n9\n")
+			ws := scanFrom(t, z)
+			if w, ok := windowAt(ws, z); !ok || w.Unread != "" || w.Branch != zBranch {
+				t.Errorf("from z's new place, its own window: %+v (listed %v), want read as itself", w, ok)
+			}
+			read := 0
+			for _, w := range ws {
+				if w.Worktree == a && w.Unread == "" {
+					read++
+					if !hasFile(w.Touched, "notes.txt") {
+						t.Errorf("from z's new place, the main checkout: %+v, want read, with its edit", w)
+					}
+				}
+			}
+			if read != 1 {
+				t.Errorf("from z's new place, windows read at the main checkout's path: %d, want 1: %+v", read, ws)
+			}
+			if code, out := checkFrom(t, z, "notes.txt"); code == 0 {
+				t.Errorf("wt check notes.txt from z's new place: exit 0, want main's line 5 to collide:\n%s", out)
+			}
+		})
 	}
 }
 
