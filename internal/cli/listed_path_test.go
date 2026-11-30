@@ -1,0 +1,283 @@
+package cli
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/eharriett0/wt/internal/collide"
+	"github.com/eharriett0/wt/internal/config"
+)
+
+func realDir(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func scanFrom(t *testing.T, dir string) []collide.Window {
+	t.Helper()
+	t.Chdir(dir)
+	c, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := collide.Scan(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ws
+}
+
+func windowAt(ws []collide.Window, worktree string) (collide.Window, bool) {
+	for _, w := range ws {
+		if w.Worktree == worktree {
+			return w, true
+		}
+	}
+	return collide.Window{}, false
+}
+
+func hasFile(files []string, f string) bool {
+	for _, x := range files {
+		if x == f {
+			return true
+		}
+	}
+	return false
+}
+
+func checkFrom(t *testing.T, dir string, paths ...string) (int, string) {
+	t.Helper()
+	t.Chdir(dir)
+	var code int
+	out, errOut := captureOutputForTest(t, func() { code = cmdCheck(paths) })
+	return code, out + errOut
+}
+
+// listedAs reports whether git, run in dir, lists a worktree at p.
+func listedAs(t *testing.T, dir, p string) bool {
+	t.Helper()
+	cmd := exec.Command("git", "worktree", "list", "--porcelain")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Contains(string(out), "worktree "+p+"\n")
+}
+
+// #257: a main checkout whose .git is a symlink. git lists it by the
+// directory holding the real .git, where git status reads every file as
+// deleted. From the checkout itself, its own edit is no collision; from
+// another window, the main window is named as not compared (its commits read
+// at its head), never read as every file deleted. Controls: the same layout
+// with a real .git directory, one whose visible files were deleted (a
+// tracked hidden file is still there), and a sparse checkout that leaves
+// every file out, all read as before.
+func TestScan_symlinkedMainGit(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WT_SKIP_COLLISION", "")
+	for _, layout := range []string{"real", "symlinked", "deleted", "sparse"} {
+		t.Run(layout, func(t *testing.T) {
+			base := realDir(t, t.TempDir())
+			m, store, w := filepath.Join(base, "m"), filepath.Join(base, "store", "m"), filepath.Join(base, "w")
+			if err := os.MkdirAll(m, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gitT(t, m, "init", "-q", "-b", "main")
+			gitT(t, m, "config", "user.email", "t@t.test")
+			gitT(t, m, "config", "user.name", "t")
+			writeT(t, m, ".gitignore", "*.log\n")
+			writeT(t, m, "notes.txt", "a\nb\nc\n")
+			writeT(t, m, "other.txt", "x\n")
+			gitT(t, m, "add", "-A")
+			gitT(t, m, "commit", "-qm", "base")
+			mainAt := m // where git lists the main checkout
+			if layout == "symlinked" {
+				if err := os.MkdirAll(store, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(filepath.Join(m, ".git"), filepath.Join(store, ".git")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(store, ".git"), filepath.Join(m, ".git")); err != nil {
+					t.Fatal(err)
+				}
+				writeT(t, store, ".DS_Store", "junk\n") // an untracked hidden name leaves it open
+				mainAt = store
+			}
+			gitT(t, m, "worktree", "add", "-q", "-b", "w", w, "main")
+			if !listedAs(t, w, mainAt) {
+				t.Fatalf("precondition: git lists the main checkout at %s", mainAt)
+			}
+			switch layout {
+			case "deleted":
+				for _, f := range []string{"notes.txt", "other.txt"} {
+					if err := os.Remove(filepath.Join(m, f)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "sparse":
+				gitT(t, m, "sparse-checkout", "set", "--no-cone", "/none/")
+				if es, _ := os.ReadDir(m); len(es) != 1 {
+					t.Fatalf("precondition: the sparse checkout leaves only .git, has %d entries", len(es))
+				}
+			default:
+				writeT(t, m, "notes.txt", "a\nM\nc\n")
+			}
+			writeT(t, w, "other.txt", "w edit\n")
+
+			fromW := scanFrom(t, w)
+			mw, ok := windowAt(fromW, mainAt)
+			switch layout {
+			case "symlinked":
+				if !ok || mw.Unread != collide.ErrMainElsewhere || len(mw.Touched) != 0 || mw.ReadAt == "" || mw.Branch != "main" || collide.NotCompared(mw) != "uncommitted" {
+					t.Errorf("from w, the main checkout listed by its .git's directory: %+v (listed %v), want unread (%s), nothing attributed, read at its head", mw, ok, collide.ErrMainElsewhere)
+				}
+			case "real":
+				if !ok || mw.Unread != "" || !hasFile(mw.Touched, "notes.txt") {
+					t.Errorf("from w, the main checkout: %+v (listed %v), want read, with its edit", mw, ok)
+				}
+			case "deleted":
+				if !ok || mw.Unread != "" || !hasFile(mw.Touched, "other.txt") {
+					t.Errorf("from w, the main checkout with its visible files deleted: %+v (listed %v), want read, the deletions its edits", mw, ok)
+				}
+			case "sparse":
+				if !ok || mw.Unread != "" || len(mw.Touched) != 0 {
+					t.Errorf("from w, the sparse main checkout: %+v (listed %v), want read, no edits", mw, ok)
+				}
+			}
+			code, out := checkFrom(t, w, "other.txt")
+			switch layout {
+			case "symlinked":
+				if code != 0 || !strings.Contains(out, "could not be read") || strings.Contains(out, "all clear") {
+					t.Errorf("wt check other.txt from w: exit %d, want 0 with the main window named as not read:\n%s", code, out)
+				}
+			case "deleted":
+				if code == 0 {
+					t.Errorf("wt check other.txt from w, the main checkout deleted it: exit 0, want a collision:\n%s", out)
+				}
+			default:
+				if code != 0 || strings.Contains(out, "could not be read") {
+					t.Errorf("wt check other.txt from w: exit %d, want 0, every window read:\n%s", code, out)
+				}
+			}
+
+			if layout == "deleted" || layout == "sparse" {
+				return
+			}
+			fromM := scanFrom(t, m)
+			if _, ok := windowAt(fromM, store); ok {
+				t.Errorf("from the checkout, a window is still listed by its .git's directory: %+v", fromM)
+			}
+			if mw, ok := windowAt(fromM, m); !ok || mw.Unread != "" || mw.ReadAt != "" || !hasFile(mw.Touched, "notes.txt") || hasFile(mw.Touched, "other.txt") {
+				t.Errorf("from the checkout, its own window: %+v (listed %v), want read by its work tree, with only its edit", mw, ok)
+			}
+			if code, out := checkFrom(t, m, "notes.txt"); code != 0 {
+				t.Errorf("wt check notes.txt in the checkout: exit %d, want 0 (its own edit):\n%s", code, out)
+			}
+		})
+	}
+}
+
+// #257 (comment): a worktree directory moved away without `git worktree
+// move`, and its old path taken by another checkout. git lists the worktree
+// at the old path, and git there reads the other checkout's files. Each is
+// named as no work tree of this repository, its commits read at its head:
+// another repository's main checkout, another repository's linked worktree,
+// a .git that is no gitfile, and a .git symlink loop. Controls: a healthy
+// worktree, and one whose .git is a symlink to its own admin directory, are
+// read as before.
+func TestScan_reusedWorktreePath(t *testing.T) {
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("WT_SKIP_COLLISION", "")
+	root, dirs, other := realDir(t, t.TempDir()), realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	for _, d := range []string{root, other} {
+		gitT(t, d, "init", "-q", "-b", "main")
+		gitT(t, d, "config", "user.email", "t@t.test")
+		gitT(t, d, "config", "user.name", "t")
+		writeT(t, d, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+		gitT(t, d, "add", "-A")
+		gitT(t, d, "commit", "-qm", "base")
+	}
+	at := func(n string) string { return filepath.Join(dirs, n) }
+	for _, n := range []string{"ok", "selflink", "repo", "linked", "garbage", "loop"} {
+		gitT(t, root, "worktree", "add", "-q", "-b", n, at(n), "main")
+	}
+	writeT(t, at("ok"), "ok.txt", "ok's edit\n")
+	writeT(t, at("selflink"), "self.txt", "selflink's edit\n")
+	if err := os.Remove(filepath.Join(at("selflink"), ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, ".git", "worktrees", "selflink"), filepath.Join(at("selflink"), ".git")); err != nil {
+		t.Fatal(err)
+	}
+	// Each reused path's worktree committed line 5 of notes.txt, then moved.
+	for _, n := range []string{"repo", "linked", "garbage", "loop"} {
+		writeT(t, at(n), "notes.txt", "1\n2\n3\n4\n"+n+" 5\n6\n7\n8\n9\n")
+		gitT(t, at(n), "commit", "-qam", n)
+		if err := os.Rename(at(n), at(n+"-moved")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(at("repo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, at("repo"), "init", "-q", "-b", "main")
+	writeT(t, at("repo"), "theirs.txt", "another repository's file\n")
+	gitT(t, other, "worktree", "add", "-q", "-b", "x", at("linked"), "main")
+	writeT(t, at("linked"), "theirs.txt", "another repository's worktree's file\n")
+	if err := os.Mkdir(at("garbage"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeT(t, at("garbage"), ".git", "not a gitfile\n")
+	if err := os.Mkdir(at("loop"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".git", filepath.Join(at("loop"), ".git")); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"repo", "linked", "garbage", "loop"} {
+		if !listedAs(t, root, at(n)) {
+			t.Fatalf("precondition: git lists worktree %s at its old path", n)
+		}
+	}
+
+	ws := scanFrom(t, root)
+	if w, ok := windowAt(ws, at("ok")); !ok || w.Unread != "" || !hasFile(w.Touched, "ok.txt") {
+		t.Errorf("healthy worktree: %+v (listed %v), want read, with its edit", w, ok)
+	}
+	if w, ok := windowAt(ws, at("selflink")); !ok || w.Unread != "" || !hasFile(w.Touched, "self.txt") {
+		t.Errorf("worktree whose .git is a symlink to its own admin directory: %+v (listed %v), want read, with its edit", w, ok)
+	}
+	for n, why := range map[string]string{
+		"repo":    "its .git is a directory",
+		"linked":  "not into this repository's worktrees",
+		"garbage": "no gitfile",
+		"loop":    "symlink loop",
+	} {
+		w, ok := windowAt(ws, at(n))
+		if !ok || !strings.Contains(w.Unread, why) || w.Branch != n || w.ReadAt == "" || hasFile(w.Touched, "theirs.txt") || !hasFile(w.Touched, "notes.txt") || collide.NotCompared(w) != "uncommitted" {
+			t.Errorf("worktree %s at a reused path: %+v (listed %v), want unread (%q), its own branch, its commit's notes.txt read at its head, nothing of the other checkout", n, w, ok, why)
+		}
+	}
+	// Its commits are compared: the main checkout's edit to the line they
+	// committed collides, and they are named.
+	writeT(t, root, "notes.txt", "1\n2\n3\n4\nmain 5\n6\n7\n8\n9\n")
+	code, out := checkFrom(t, root, "notes.txt")
+	if code == 0 || !strings.Contains(out, "could not be read") {
+		t.Errorf("wt check notes.txt from the main checkout: exit %d, want a collision with the reused paths' committed line 5, named:\n%s", code, out)
+	}
+	writeT(t, root, "notes.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	if code, out := checkFrom(t, root, "theirs.txt"); code != 0 {
+		t.Errorf("wt check theirs.txt from the main checkout: exit %d, want 0 (only the other checkouts have it):\n%s", code, out)
+	}
+}

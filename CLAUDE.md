@@ -117,10 +117,20 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   its directory: nested, it would walk up into the enclosing work tree (which
   may be partly unread itself), so nothing read there is ever attributed to
   it. Only a directory git can't enter keeps its `ErrNoDir` reason (git
-  calls that prunable too). ⚠ Known: a `.git` that exists but is no gitfile
-  (a symlink loop, an empty directory) is not caught by the stat, and git
-  walks up from it: a false collision with the enclosing checkout, nothing
-  hidden (#257's family). `statusMissed` counts a `<path>: <text>` line only when
+  calls that prunable too). A `.git` that exists but is no link into this
+  repository (a symlink loop, a directory, no gitfile) is caught by #257's
+  `foreignCheckout`, below. ⚠ **A listed path that is not this repository's work tree (#257)**
+  is unread and read at its head the same way (`foreignCheckout`: a linked
+  worktree whose `.git` is a directory, a symlink loop, no gitfile, or a
+  gitfile pointing outside `<common>/worktrees`, read from the file, no git
+  call; `ErrMainElsewhere`, `mainElsewhere`: a main entry holding `.git` and none
+  of its commit's top-level files, only hidden names besides `.git` (so a
+  checkout with a visible file costs no git call), and no sparse checkout,
+  which is how git lists a checkout whose `.git` is a symlink). From inside such a checkout `readOwnEntry` also
+  matches the resolved git dir's parent and reads itself. ⚠ Known: a
+  directory holding a symlinked `.git` AND an old copy of the files reads as
+  a clean main window from elsewhere; git records nothing that tells them
+  apart. `statusMissed` counts a `<path>: <text>` line only when
   that path's first component exists in the window or in a submodule
   `.gitmodules` lists (`pathInWindow`; git prints them relative to the work
   tree or that submodule, run with LC_ALL=C; never under `.git`, where a

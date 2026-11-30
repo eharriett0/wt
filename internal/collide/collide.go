@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/eharriett0/wt/internal/activework"
@@ -97,6 +98,14 @@ func Scan(c *config.Config) ([]Window, error) {
 	// as prunable whose directory is gone (not locked, nothing to read); other
 	// per-worktree git errors stay swallowed, as before.
 	ws := make([]Window, len(paths))
+	// #257: a linked worktree's .git must point back into this repository's
+	// worktrees admin directory; read once, only when there is one to check.
+	var adminDir string
+	if len(paths) > 1 {
+		if common, err := gitx.CommonDir(); err == nil {
+			adminDir = realPath(filepath.Join(common, "worktrees"))
+		}
+	}
 	sem := make(chan struct{}, scanWorkers())
 	var wg sync.WaitGroup
 	for i, p := range paths {
@@ -110,10 +119,22 @@ func Scan(c *config.Config) ([]Window, error) {
 			// reads, for a nested one scans, the work tree around it, on every
 			// Scan (#259 review). So the stat comes first.
 			noLink := i > 0 && !gone(p) && gone(filepath.Join(p, ".git"))
+			// #257: a directory that is not this repository's work tree at
+			// all: another repository's checkout at a reused path, or the
+			// directory holding the main checkout's .git while its files are
+			// elsewhere (a symlinked .git). git in it reads the wrong files.
+			var notOurs string
+			switch {
+			case noLink || gone(p) || refs[i].Bare:
+			case i > 0:
+				notOurs = foreignCheckout(p, adminDir)
+			case mainElsewhere(p, refs[i].Head):
+				notOurs = ErrMainElsewhere
+			}
 			var br string
 			var touched []string
 			var terr error
-			if !noLink {
+			if !noLink && notOurs == "" {
 				br, _ = gitx.CurrentBranchIn(p)
 				touched, terr = gitx.TouchedFiles(p, c.Base)
 			}
@@ -130,6 +151,10 @@ func Scan(c *config.Config) ([]Window, error) {
 				// in its directory (its commits: #256, below). Its branch comes
 				// from the unread rule below.
 				w.Unread, w.UnreadSome, w.CommitsUnread = ErrNoGitLink, false, true
+			case notOurs != "":
+				// #257: named, nothing of the directory read; its commits at its
+				// head (#256, below), its branch from the unread rule.
+				w.Unread, w.UnreadSome, w.CommitsUnread = notOurs, false, true
 			case terr != nil:
 				markUnread(&w, terr)
 			}
@@ -166,6 +191,88 @@ func Scan(c *config.Config) ([]Window, error) {
 // there without its .git file (#255): git reads the work tree around it, or
 // none. git lists it as prunable unless it is locked.
 const ErrNoGitLink = "its .git link is missing, so git can't read it as its own work tree"
+
+// ErrMainElsewhere is the unread reason of a main entry whose directory holds
+// the repository's .git and none of its commit's files (#257): the checkout
+// using that .git is elsewhere (a symlinked .git), and git does not say where.
+const ErrMainElsewhere = "its directory holds only the repository's .git; the checkout using it is elsewhere (a symlinked .git?), and git doesn't say where"
+
+// foreignCheckout is the unread reason of a linked worktree whose directory
+// is not this repository's work tree (#257): its .git is a directory (another
+// repository, at a path reused after a move), not a file at all (a symlink
+// loop), or a gitfile pointing outside adminDir (this repository's worktrees
+// admin directory). "" when it points into adminDir, or when it can't tell
+// (adminDir unknown, the file unreadable: git then reads it as before).
+func foreignCheckout(p, adminDir string) string {
+	if adminDir == "" {
+		return ""
+	}
+	dotGit := filepath.Join(p, ".git")
+	fi, err := os.Stat(dotGit)
+	switch {
+	case err != nil && errors.Is(err, syscall.ELOOP):
+		return "its .git is a symlink loop, not a link into this repository"
+	case err != nil:
+		return ""
+	case fi.IsDir() && filepath.Dir(realPath(dotGit)) == adminDir:
+		return "" // a .git symlinked to its own admin directory: git reads it as ours
+	case fi.IsDir():
+		return "its .git is a directory, not a link into this repository (another repository's checkout at a reused path?)"
+	}
+	b, err := os.ReadFile(dotGit)
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(string(b), "\n")
+	gd, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
+	if !ok {
+		return "its .git is no gitfile, not a link into this repository"
+	}
+	gd = strings.TrimSpace(gd)
+	if !filepath.IsAbs(gd) {
+		gd = filepath.Join(p, gd)
+	}
+	if realPath(filepath.Dir(gd)) != adminDir {
+		return "its .git points to " + gd + ", not into this repository's worktrees (another repository's worktree at a reused path?)"
+	}
+	return ""
+}
+
+// mainElsewhere reports whether the main entry's directory p holds the
+// repository's .git and none of head's top-level files (#257): how git lists
+// a main checkout whose .git is a symlink. Only hidden names besides .git
+// (a .DS_Store) leave the question open, so a checkout with a visible file
+// costs no git call; a sparse checkout may leave every file out on purpose.
+func mainElsewhere(p, head string) bool {
+	entries, err := os.ReadDir(p)
+	if err != nil || head == "" {
+		return false
+	}
+	hasGit, others := false, map[string]bool{}
+	for _, e := range entries {
+		switch n := e.Name(); {
+		case n == ".git":
+			hasGit = true
+		case !strings.HasPrefix(n, "."):
+			return false
+		default:
+			others[n] = true
+		}
+	}
+	if !hasGit {
+		return false
+	}
+	names, err := gitx.TopLevelNames(head)
+	if err != nil || len(names) == 0 {
+		return false
+	}
+	for _, n := range names {
+		if others[n] {
+			return false
+		}
+	}
+	return !gitx.SparseCheckout(p)
+}
 
 // markUnread records TouchedFiles' error on w (#253): the reason, and what
 // of the window was not read (#254 review).
@@ -213,13 +320,19 @@ func readOwnEntry(c *config.Config, ws []Window, byWorktree map[string]activewor
 	if err != nil {
 		return
 	}
+	// #257: with a symlinked .git, git lists the main checkout as the
+	// directory holding the real .git: the resolved git dir's parent.
+	holder := ""
+	if rg := realPath(gitDir); filepath.Base(rg) == ".git" {
+		holder = filepath.Dir(rg)
+	}
 	for i := range ws {
-		if !sameWorktree(ws[i].Worktree, gitDir) {
+		if !sameWorktree(ws[i].Worktree, gitDir) && (holder == "" || !sameWorktree(ws[i].Worktree, holder)) {
 			continue
 		}
 		touched, terr := gitx.TouchedFiles(root, c.Base)
 		ws[i].Worktree, ws[i].Touched = root, touched
-		ws[i].Unread, ws[i].UnreadSome, ws[i].CommitsUnread = "", false, false
+		ws[i].Unread, ws[i].UnreadSome, ws[i].CommitsUnread, ws[i].ReadAt = "", false, false, ""
 		if terr != nil {
 			markUnread(&ws[i], terr)
 		}

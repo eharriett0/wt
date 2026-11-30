@@ -1505,6 +1505,23 @@ func CommitAge(rev string, now time.Time) (time.Duration, error) {
 	return now.Sub(time.Unix(ts, 0)), nil
 }
 
+// TopLevelNames lists the names at the top of rev's tree, read from the
+// current repository (#257).
+func TopLevelNames(rev string) ([]string, error) {
+	out, err := runRaw("", "ls-tree", "-z", "--name-only", rev)
+	if err != nil {
+		return nil, err
+	}
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), nil
+}
+
+// SparseCheckout reports whether the work tree at dir is a sparse checkout,
+// whose files may all be left out on purpose (#257).
+func SparseCheckout(dir string) bool {
+	out, err := RunDir(dir, "config", "--type=bool", "core.sparseCheckout")
+	return err == nil && out == "true"
+}
+
 // ErrGitDirOnly is TouchedFiles' error for a worktree entry that is itself a
 // git directory: a bare repository (Scan leaves those out: no work tree), or
 // the main entry of a `--separate-git-dir` repository, whose work tree exists

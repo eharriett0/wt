@@ -154,7 +154,10 @@ say, a locked worktree's volume is unmounted. Its uncommitted edits can't be
 seen, so it counts as possibly editing: it never goes dormant, and the
 overlap stays until its directory is back or the worktree is removed (a
 merged or closed PR under its branch's name, or work already on base, still
-quiets it). Only when that can't be read
+quiets it). A worktree whose recorded directory now holds another
+repository's checkout (a path reused after a move), and a main checkout git
+lists by the directory holding its symlinked `.git`, are read the same way:
+named, their commits compared, never the wrong files. Only when that can't be read
 either (a branch at a missing object, no base, an unborn branch) are none of
 its edits compared, committed or not; when `git status` works but says it
 could not read some paths, only those are missing. The note says which. A worktree whose `.git`
