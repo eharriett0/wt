@@ -200,8 +200,15 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   branch (round 8: keyed by path, the main checkout was graded at the
   other's commit, and after a repair the moved worktree was hidden from
   every window; round 9: a branch window at a detached owner's commit was
-  read there too, and both took the path's claim). A shared path that is
-  gone is left alone. `Window.NotOurs()` lets the cli leave such a window's path out of
+  read there too, and both took the path's claim). A shared path with no
+  `.git` (gone, an empty mount point) runs no git and names no window; two
+  windows read at their heads there would be graded at one commit, so then
+  none is (round 10). The path's own claim goes to the window on its
+  branch, or, recorded on no branch, to the one read there (round 10).
+  `readOwnEntry`'s recorded match never takes the main entry: an admin
+  record names a linked worktree (round 10: the main checkout moved onto a
+  worktree's old path was taken from inside that worktree, and a real
+  overlap with main read clear). `Window.NotOurs()` lets the cli leave such a window's path out of
   `worktreeRoots` (a path under it is no repository path), its TODO list
   and its session notes (round 7). ⚠ Known: a
   directory holding a symlinked `.git` AND an old copy of the files reads as
