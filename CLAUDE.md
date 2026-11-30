@@ -162,14 +162,20 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   replaced); for a linked worktree moved without `git worktree move`, the
   entry at the path its admin dir records (`adminWorktree`; #257 review: the
   old path holding another checkout, it collided with itself), only when
-  nothing there can be a work tree (`noCheckoutAt`: gone, no directory, or
-  an empty directory: rounds 3-4) or it is foreign, and never a LOCKED one
+  nothing there can be a work tree (`noCheckoutAt`: gone, no directory, a
+  directory without `.git` holding only hidden names such as a `.DS_Store`,
+  or one that can't be listed and has no `.git`: rounds 3-5) or it is
+  foreign, and never a LOCKED one
   (an unmounted volume's empty mount point). A directory with files and no
   `.git` is another window's (#255): round 2's `cp -R` copy of a healthy
   worktree, and round 4's copy of one that then lost its `.git`, took the
   original's window. The entry taken gets this checkout's branch (round 3:
   a gone one had none) and keeps the claim Scan found by its listed path,
-  else takes the one by branch (round 4: the branch's overrode it). ⚠ Known (#261): a worktree moved
+  else takes the one by branch (round 4: the branch's overrode it). A
+  readable entry listed in another spelling of THIS directory (git keeps
+  the case it was given on a case-folding volume) is this window, renamed
+  to it (round 5; it collided with itself on v0.1.43 too). A gitfile into
+  `<common>/worktrees` naming no admin dir (`isAdminDir`) says so. ⚠ Known (#261): a worktree moved
   onto a SIBLING's old path is listed there as the sibling, and from inside
   it that entry is taken for this window, as before #257: windows are told
   apart by path. ⚠ Known: a
