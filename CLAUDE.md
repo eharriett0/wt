@@ -47,7 +47,8 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `TouchedFiles` returns git status's failure (a branch holding a missing
   object, an unreadable index; an `index.lock` does NOT fail it, measured on
   git 2.39), `Scan` sets `Window.Unread`, and every surface names it through
-  `collide.UnreadWindows`/`UnreadNote`: `wt status` (`UNREAD`, `unread` in
+  `collide.UnreadWindows`/`UnreadNoteWith` (with its live sessions, #258):
+  `wt status` (`UNREAD`, `unread` in
   JSON and MCP), `wt check` text/`--blocking`/JSON/MCP (`unread_windows`, the
   clear qualified by `clearScope`), both edit hooks (`withUnreadNote`), the
   per-turn context, pre-push (once a push) and pre-commit. Being unread NEVER
@@ -723,7 +724,11 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `worktreeSessionNotes` renders; `nameUnreadLive`). The lookup is asked
   only for an unread window, so a command with none runs no `claude`, and
   each command builds ONE lookup, so a command with a collision too reads
-  the log once (the listing is memoized anyway). Pinned by
+  the log once (the listing is memoized anyway); `wt status` reads it a
+  second time when a window is unread (its `other_sessions` and banner read
+  it too). A window Scan found not ours (`NotOurs`, #257) is never named
+  with a session: one working at its path works in another checkout (#258
+  review). Pinned by
   `TestUnreadWindow_namesItsLiveSession` (a fake `claude`: every surface,
   this session never; no session in the window leaves the note unchanged;
   a readable window runs no listing) and `TestUnreadNoteWith`;
