@@ -192,12 +192,16 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   the main entry found elsewhere: from inside it the holder rule reads it
   (round 8). A path git itself lists for two windows or more (after `git
   worktree repair` in that layout; the main checkout moved onto a deleted
-  worktree's path) is read only as the window its `.git` leads to
-  (`sharedPaths`, `pathOwner`: HEAD's branch, or a detached HEAD's
-  commit); any other there is named with none of its edits compared
-  (round 8: keyed by path, the main checkout was graded at the other's
-  commit, and after a repair the moved worktree was hidden from every
-  window). `Window.NotOurs()` lets the cli leave such a window's path out of
+  worktree's path) is read as ONE window, the one whose HEAD git reports
+  there (`sharedPaths`, `gitx.HeadAt`: its branch, or a detached HEAD's
+  commit for a window on no branch; asked of git, since a symlinked HEAD
+  or a reftable stub says nothing read from the file, round 9); any other
+  there is named with none of its edits compared, and claims there go by
+  branch (round 8: keyed by path, the main checkout was graded at the
+  other's commit, and after a repair the moved worktree was hidden from
+  every window; round 9: a branch window at a detached owner's commit was
+  read there too, and both took the path's claim). A shared path that is
+  gone is left alone. `Window.NotOurs()` lets the cli leave such a window's path out of
   `worktreeRoots` (a path under it is no repository path), its TODO list
   and its session notes (round 7). ⚠ Known: a
   directory holding a symlinked `.git` AND an old copy of the files reads as
