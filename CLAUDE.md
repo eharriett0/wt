@@ -47,7 +47,9 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `TouchedFiles` returns git status's failure (a branch holding a missing
   object, an unreadable index; an `index.lock` does NOT fail it, measured on
   git 2.39), `Scan` sets `Window.Unread`, and every surface names it through
-  `collide.UnreadWindows`/`UnreadNote`: `wt status` (`UNREAD`, `unread` in
+  `collide.UnreadWindows`/`UnreadNoteWith` (with its live sessions, #258;
+  the edit hooks only with a collision):
+  `wt status` (`UNREAD`, `unread` in
   JSON and MCP), `wt check` text/`--blocking`/JSON/MCP (`unread_windows`, the
   clear qualified by `clearScope`), both edit hooks (`withUnreadNote`), the
   per-turn context, pre-push (once a push) and pre-commit. Being unread NEVER
@@ -704,13 +706,95 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   the real listing and log in another repository: a real collision named
   the session whose latest record is in that worktree, and a window with no
   recent live session stayed unnamed. Known cost: with another process
-  holding the log's lock, the per-turn hook waits for it twice (its own
-  coordination block, then the note), ~1s more. (2) **an
+  holding the log's lock, the per-turn hook waits for it twice (the
+  lookup, then its own coordination block), ~1s more. (2) **an
   announcement or hold** (`postedByLive`: inbox, the per-turn hook through
   `labelForContext`, merge-pr's hold gate and its stale-hold warning, the
   status banner), by the record's raw session id ("live as `api-worker`,
   idle: ask it with SendMessage"): the one case a directory can't settle,
-  two sessions in one checkout; (3) **`other_sessions`** (`coord.NameLive`:
+  two sessions in one checkout; (3) **an unread window (#258)**: wt can't
+  see its edits, so the session there is the one to ask. Every surface that
+  names one does so through `collide.UnreadNoteWith(unread, note)` (the cli's
+  `unreadNote`; `UnreadNote` is it with no lookup): `wt status` (the note,
+  the `UNREAD` line, `--blocking`), `wt check` (text, `--blocking`, the #93
+  refusal), MCP `wt_check`'s refusal, the per-turn context, and pre-push and
+  pre-commit through `hooks.UnreadLive` (set by the cli's `init`: the hooks
+  package can't reach the listing). ⚠ **Both edit hooks name it only with a
+  collision** (owner pane, #258 review): they read the listing for one
+  anyway; otherwise their unread note stays unnamed. A window can stay
+  unread for days (an unmounted volume, a #255 entry), each hook is a new
+  process (the listing's 10s memo doesn't carry), so every edit paid
+  ~0.2s, and the per-turn context names the session each prompt. The JSON carries
+  `live` (`LiveSession`: session, name, status) on `unread_windows` and on
+  an unread status window (`worktreeSessions`, the lookup
+  `worktreeSessionNotes` renders; `nameUnreadLive`). For the unread note the
+  lookup is asked only for an unread window, so a command with none (and no
+  collision, #250) runs no `claude`. ⚠ Cost while a window stays unread:
+  pre-push and pre-commit, which read neither before #258, now read the
+  listing (up to `peers.Timeout`, 2s, if it hangs) and the log (up to 1s on
+  a held lock) on every commit and push, and the per-turn hook reads the log
+  twice a prompt (the lookup, then its own block); accepted with the owner's
+  pane (round 5). ⚠ Known: `LoadForHook` reads the log unlocked after its 1s
+  wait, so a prune caught mid-rewrite reads no record, and the window reads
+  as nobody there rather than unknown (`sessions_unread` has the same blind
+  spot). Each command builds ONE lookup, so a command with a collision too
+  reads the log once (the listing is memoized anyway); `wt status` and `wt check`
+  read it a second time when a window is unread (their banners and
+  `other_sessions` read it too). The JSON says `live_unknown` when the
+  listing or the log could not be read (or `WT_PEERS=0`), and when wt can't
+  tell whose session works at the window's path (`SessionsUnknown`: `NotOurs`,
+  or git lists it by its git directory, `gitx.ErrGitDirOnly`, the main work
+  tree of a `--separate-git-dir` repository from a linked one, round 8; or a
+  directory two windows of ours resolve to, by `windowKey`: a shared path
+  with no `.git`, round 3, a symlinked twin, round 4, or a case twin, round
+  6; a not-ours window doesn't count, so an owner keeps its name; or no
+  record names the window, its path holds no `.git` (`gitEntryAt`, one
+  stat; a broken `.git` symlink is none, round 10) and some session is
+  credited elsewhere: git run there doesn't
+  resolve that path, so its session recorded another: a missing directory,
+  round 8, its record in git's toplevel case; a nested worktree that lost
+  its link, git resolving the checkout around it, round 9; a submodule's
+  checkout listed by its modules dir, round 9); no `live` is then unknown,
+  never "nobody there" (#258 review, as `sessions_unread`). A record whose
+  window is no absolute path (a pinned `WT_WINDOW`) names no directory: it
+  is never resolved (`sessionsByWindow`, rounds 9-10: a symlink of that
+  name in wt's working directory made it one), and its session goes under
+  `unplacedKey`, which no window has; while one is live, a window no
+  record names is unknown, `.git` or not (round 11: round 9 dropped it,
+  and a window read as nobody there).
+  ⚠ **Windows and records are matched by the directory's identity, not its
+  spelling** (`windowKey`, memoized by `newWindowKeyer`; rounds 6-7): the
+  file id (`fileID`: device and inode) of the path's deepest existing
+  ancestor, symlinks followed, plus the missing tail as spelled; the resolved
+  path where no file id exists (non-unix). On APFS one directory has many
+  spellings: git lists a worktree as it was typed (its case, precomposed),
+  while a session's record carries git's toplevel, the spelling on disk
+  (another case, round 6; a decomposed name on an HFS+ volume or a
+  Finder-made folder, round 7), so by spelling the window read as nobody
+  there (#250's collision notes missed it too) and a twin got past the
+  shared-directory guard. One stat per existing path (one more per missing
+  component), and only when a lookup is
+  asked. Sessions merged from two spellings are listed in session order
+  (`byDirectory`, round 8: map order flipped them between runs). Status's
+  `UNREAD` line calls the note function itself, with the same
+  `SessionsUnknown` guard. Besides
+  this session's ids, the listed session that is wt's PARENT process is never
+  named (`os.Getppid()`): `wt mcp` reads its env once, at spawn, so after a
+  /clear, or with no id passed, it named its own client (#258 review; only
+  the caller can match, so it is safe whatever spawns wt). A window Scan found not ours (`NotOurs`, #257) is never named
+  with a session: one working at its path works in another checkout (#258
+  review). Pinned by
+  `TestUnreadWindow_namesItsLiveSession` (a fake `claude`: every surface,
+  this session never; no session in the window leaves the note unchanged;
+  a readable window runs no listing), `TestUnreadWindow_notOursNamesNoSession`,
+  `TestUnreadWindow_sharedPathNamesNoSession`,
+  `TestUnreadWindow_sharedDirIsDecidedByDirectory` (round 4: a symlinked
+  twin, and an owner whose sibling is not ours),
+  `TestUnreadWindow_missingDirectory`, `TestUnreadWindow_gitDirEntryNamesNoSession`,
+  `TestByDirectory` (round 8), `TestUnreadWindow_noGitEntryIsUnknown` (rounds
+  9-10), `TestSessionsByWindow_relativeWindowNamesNoDirectory` and
+  `TestUnreadNoteWith`;
+  (4) **`other_sessions`** (`coord.NameLive`:
   `status --json`, doctor, MCP; the `wt status` banner too, round 4)
   carries `name`/`status`, and `SharedCheckoutWarning` names a live latest
   session as live `name` in place of its id, cut to what line 1's 160 runes

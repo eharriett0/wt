@@ -143,7 +143,8 @@ func mcpToolDescriptors() []map[string]any {
 				"and is HIGH when some pair of them would each block in wt_check (hunks git would merge as one conflict: overlapping, or touching with no unchanged line between; or the same section of a structured doc); " +
 				"a window whose copy is already on base, already landed, or untracked contests nothing. " +
 				"Also `session` (the session this server reads as, fixed when the client started it) and `other_sessions`: other sessions that posted coordination records from this checkout in the last 24h (sessions_unread says the log could not be read). " +
-				"A window git could not read carries `unread` (the reason) and `not_compared`: \"uncommitted\", \"some_uncommitted\", or \"all\" (its commits too). Read-only.",
+				"A window git could not read carries `unread` (the reason) and `not_compared`: \"uncommitted\", \"some_uncommitted\", or \"all\" (its commits too), " +
+				"and `live`, the live sessions working there to ask; `live_unknown` means who works there could not be told, so no `live` is not \"nobody there\". Read-only.",
 			"inputSchema": obj(map[string]any{
 				"blocking": map[string]any{"type": "boolean", "description": "return only HIGH-risk overlaps"},
 			}),
@@ -152,7 +153,8 @@ func mcpToolDescriptors() []map[string]any {
 			"name": "wt_check",
 			"description": "Before editing: is any other live window touching these paths? Returns per-path " +
 				"grading (HIGH: hunks that overlap or touch, which git merges as one conflict; low: disjoint/advisory). " +
-				"`unread_windows` names other windows git could not read, with `not_compared` (\"uncommitted\", \"some_uncommitted\", or \"all\": their commits too); a clear covers only what was read. Read-only.",
+				"`unread_windows` names other windows git could not read, with `not_compared` (\"uncommitted\", \"some_uncommitted\", or \"all\": their commits too), " +
+				"`live` (the live sessions working there to ask) and `live_unknown` (who works there could not be told); a clear covers only what was read. Read-only.",
 			"inputSchema": obj(map[string]any{
 				"paths":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "repo-relative or absolute paths to check, matched exactly; a bare name that is no path in the repo (e.g. foo.go) matches any touched file with that basename. \".\" is the whole repository; an absolute path inside another worktree of this repository is checked as the same repo path; one outside every worktree is refused"},
 				"include_stale":   map[string]any{"type": "boolean", "description": "include merged/dormant windows"},
@@ -269,6 +271,7 @@ func mcpStatus(c *config.Config, blocking bool) (string, bool) {
 	active, benign := collide.PartitionOverlaps(ov, live)
 	graded := gradeStatusOverlaps(c, ws, active)
 	p := buildStatusPayload(ws, graded, len(benign))
+	nameUnreadLive(&p, ws, worktreeSessions(c, ws)) // #258
 	p.Session, p.OtherSessions, p.SessionsUnread = statusSessions(c, time.Now())
 	if blocking {
 		kept := p.Overlaps[:0]
@@ -313,15 +316,16 @@ func mcpCheck(c *config.Config, paths []string, includeStale, allowMissing bool)
 				"aren't tracked, and " + noWindowTouching(len(unread)) + " is touching: " + strings.Join(unk, ", ") +
 				" (typo? or a path you're about to CREATE — re-call with include_missing:true)."
 			if len(unread) > 0 { // #253 review: an unread window may be the one creating it
-				msg += " " + collide.UnreadNote(unread)
+				msg += " " + collide.UnreadNoteWith(unread, worktreeSessionNotes(c, ws)) // #258
 			}
 			return msg, true
 		}
 	}
 	entries := buildCheckReport(c, ws, root, checkQueries(args))
 	p := buildCheckPayload(entries, includeStale)
-	p.BaseUnresolved = !gitx.BaseResolves(root, c.Base)                     // #247
-	p.UnreadWindows = unreadWindowsPayload(collide.UnreadWindows(ws, root)) // #253
+	p.BaseUnresolved = !gitx.BaseResolves(root, c.Base) // #247
+	// #253: unread windows named, each with its live sessions (#258).
+	p.UnreadWindows = unreadWindowsPayload(collide.UnreadWindows(ws, root), worktreeSessions(c, ws))
 	return jsonText(p), false
 }
 

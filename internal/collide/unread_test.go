@@ -37,6 +37,62 @@ func TestUnreadWindows(t *testing.T) {
 	}
 }
 
+// #258: each unread window is named with the live sessions working there;
+// the lookup is asked only for those windows, and one naming none (or no
+// lookup) leaves the note as UnreadNote writes it. Pure.
+func TestUnreadNoteWith(t *testing.T) {
+	wb := Window{Worktree: "/r/wb", Branch: "wb", Unread: "git status: fatal: bad object HEAD"}
+	wc := Window{Worktree: "/r/wc", Branch: "wc", Unread: "git status: fatal: index file open failed"}
+	var asked []string
+	live := func(wt string) string {
+		asked = append(asked, wt)
+		if wt == "/r/wb" {
+			return " (live: `api-worker`, idle; coordinate with SendMessage)"
+		}
+		return ""
+	}
+	if got := UnreadNoteWith(nil, live); got != "" || len(asked) != 0 {
+		t.Errorf("no unread window: %q, asked %v; want empty, nothing asked", got, asked)
+	}
+	one := UnreadNoteWith([]Window{wb}, live)
+	if !strings.HasPrefix(one, "window wb (live: `api-worker`, idle; coordinate with SendMessage) could not be read (") {
+		t.Errorf("one window: %q, want its live session after its name", one)
+	}
+	two := UnreadNoteWith([]Window{wb, wc}, live)
+	if !strings.Contains(two, "wb (live: `api-worker`, idle; coordinate with SendMessage) at /r/wb") || !strings.Contains(two, "; wc at /r/wc (") {
+		t.Errorf("two windows: %q, want wb's session named and wc's note unchanged", two)
+	}
+	if strings.Join(asked, ",") != "/r/wb,/r/wb,/r/wc" {
+		t.Errorf("asked %v, want only the unread windows' worktrees", asked)
+	}
+	for _, ws := range [][]Window{{wc}, {wb, wc}} {
+		if got, want := UnreadNoteWith(ws, nil), UnreadNote(ws); got != want {
+			t.Errorf("no lookup: %q, want UnreadNote's %q", got, want)
+		}
+	}
+	if got, want := UnreadNoteWith([]Window{wc}, live), UnreadNote([]Window{wc}); got != want {
+		t.Errorf("no session in wc: %q, want UnreadNote's %q", got, want)
+	}
+	// A window whose listed path is another checkout's (#257) is never asked:
+	// the session at that path works there (#258 review).
+	asked = nil
+	foreign := Window{Worktree: "/r/wb", Branch: "z", Unread: "its .git is a directory, not a link into this repository", notOurs: true}
+	if got := UnreadNoteWith([]Window{foreign}, live); strings.Contains(got, "live:") || len(asked) != 0 {
+		t.Errorf("a window listed at another checkout's path: %q, asked %v; want no session, nothing asked", got, asked)
+	}
+	// Nor one git lists by its git directory (the main work tree of a
+	// --separate-git-dir repository): no session works at that path
+	// (round 8).
+	asked = nil
+	gitDir := Window{Worktree: "/r/wb", Branch: "main", Unread: gitx.ErrGitDirOnly.Error()}
+	if !gitDir.SessionsUnknown() || !foreign.SessionsUnknown() || wb.SessionsUnknown() {
+		t.Errorf("SessionsUnknown: git dir %v, foreign %v, wb %v; want true, true, false", gitDir.SessionsUnknown(), foreign.SessionsUnknown(), wb.SessionsUnknown())
+	}
+	if got := UnreadNoteWith([]Window{gitDir}, live); strings.Contains(got, "live:") || len(asked) != 0 {
+		t.Errorf("a window listed by its git directory: %q, asked %v; want no session, nothing asked", got, asked)
+	}
+}
+
 func TestUnreadNote(t *testing.T) {
 	wb := Window{Worktree: "/r/wb", Branch: "wb", Unread: "git status: fatal: bad object HEAD"}
 	wc := Window{Worktree: "/r/wc", Branch: "wc", Issue: "7", Unread: "git status: fatal: index file open failed"}

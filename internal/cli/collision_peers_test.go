@@ -322,3 +322,24 @@ func TestCollisions_nameTheLiveSessionInTheOtherWindow(t *testing.T) {
 		t.Errorf("WT_PEERS=0: named a session or ran claude:\n%s%s", out, errOut)
 	}
 }
+
+// #258 rounds 9-11: a record whose window is no absolute path (a pinned
+// WT_WINDOW) is kept as given, never resolved, wherever wt runs: a
+// symlink of that name in wt's working directory made it a directory.
+func TestSessionsByWindow_relativeWindowNamesNoDirectory(t *testing.T) {
+	base := realDir(t, t.TempDir())
+	wb := filepath.Join(base, "wb")
+	if err := os.Mkdir(wb, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(wb, filepath.Join(base, "lane")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(base)
+	now := time.Now()
+	recs := []coord.Record{{Kind: coord.KindPresence, Window: "lane", Session: "s", TS: now.Add(-time.Minute).UTC().Format(time.RFC3339)}}
+	live := map[string]peers.Peer{"s": {SessionID: "s", Name: "lane-worker", PID: 11}}
+	if by := sessionsByWindow(recs, live, nil, now); len(by) != 1 || len(by["lane"]) != 1 {
+		t.Errorf("sessionsByWindow with a relative window, a symlink of its name here = %v, want s under lane, unresolved", by)
+	}
+}

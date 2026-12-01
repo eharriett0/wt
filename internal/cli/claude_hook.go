@@ -668,9 +668,13 @@ func hookClaudeEdit(r io.Reader) int {
 	// as the pre-push guard does. A fuzzy match flagged an edit to the root
 	// README.md because another window edited pkg/svc/README.md.
 	entries := buildCheckReport(c, ws, root, collide.ExactQueries([]string{rel}))
-	unreadNote := collide.UnreadNote(collide.UnreadWindows(ws, root)) // #253
+	// The live sessions in other windows, read only for a collision (#250).
+	// An unread window's session is named here only then too (#258, owner
+	// pane): every edit paying the listing while a window stays unread cost
+	// ~0.2s an edit, and the per-turn context names it each prompt.
+	note := worktreeSessionNotes(c, ws)
 	if len(entries) == 0 {
-		if out, has := withUnreadNote("", false, unreadNote); has {
+		if out, has := withUnreadNote("", false, unreadNote(ws, root, nil)); has { // #253
 			fmt.Println(out)
 		}
 		return 0
@@ -703,14 +707,15 @@ func hookClaudeEdit(r io.Reader) int {
 		return subsumedFor(e, c.Base, rel) // that window's, not a namesake's (#193); at its commit (#256)
 	})...)
 
+	unreadLive := sessionNote(nil)
 	if len(graded) > 0 { // #250: name the live sessions in the other windows
-		note := worktreeSessionNotes(c, ws)
 		for i := range graded {
 			graded[i].entry.liveNote = note(graded[i].entry.otherWorktree)
 		}
+		unreadLive = note // the listing is read: name the unread window's too
 	}
 	out, has := claudeDecision(rel, graded, os.Getenv("WT_CLAUDE_HOOK_BLOCK") == "1")
-	if out, has = withUnreadNote(out, has, unreadNote); has {
+	if out, has = withUnreadNote(out, has, unreadNote(ws, root, unreadLive)); has { // #253, #258
 		fmt.Println(out)
 	}
 	return 0

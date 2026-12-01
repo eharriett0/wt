@@ -20,6 +20,21 @@ import (
 	"github.com/eharriett0/wt/internal/ui"
 )
 
+// UnreadLive names the live sessions working in a window's worktree, as a
+// suffix for the unread note (#258). The cli sets it (the listing and the
+// coordination log are read there); nil names none.
+var UnreadLive func(c *config.Config, ws []collide.Window) func(worktree string) string
+
+// unreadNote is the unread note for the windows of ws other than root, each
+// with its live sessions (UnreadLive): the same note `wt check` prints.
+func unreadNote(c *config.Config, ws []collide.Window, root string) string {
+	var live func(string) string
+	if UnreadLive != nil {
+		live = UnreadLive(c, ws)
+	}
+	return collide.UnreadNoteWith(collide.UnreadWindows(ws, root), live)
+}
+
 // sentinel is the marker every wt-managed shim carries in its comment line. It
 // is matched to decide "is this hook ours?" for idempotent overwrite + doctor
 // detection. It MUST be a literal substring of the shim body — the previous
@@ -243,8 +258,9 @@ func HookPrePush(c *config.Config, stdin io.Reader) int {
 			if !gitx.BaseResolves(root, base) {
 				ui.Warn("%s", collide.NoBaseNote(base))
 			}
-			// #253: a window git can't read is named, never blocking.
-			if note := collide.UnreadNote(collide.UnreadWindows(ws, root)); note != "" {
+			// #253: a window git can't read is named, never blocking,
+			// with its live sessions (#258).
+			if note := unreadNote(c, ws, root); note != "" {
 				ui.Warn("%s", note)
 			}
 		}
@@ -531,7 +547,7 @@ func HookPreCommit(c *config.Config) int {
 		return 0
 	}
 	root, _ := gitx.RepoRoot()
-	if note := collide.UnreadNote(collide.UnreadWindows(ws, root)); note != "" { // #253
+	if note := unreadNote(c, ws, root); note != "" { // #253, #258
 		ui.Warn("%s", note)
 	}
 

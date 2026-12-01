@@ -322,8 +322,9 @@ func hookOverlapMessage(c *config.Config) (string, bool) {
 	// Graded the way `wt check` grades from THIS window (#182) — the banner used
 	// to run its own all-windows grade and said HIGH where check said low.
 	overlaps, current := agentContextOverlaps(c, ws, root), collide.LabelForWorktree(ws, root)
-	msg, has := codexContextMessage(overlaps, current, labelSessionNotes(ws, current, overlaps, worktreeSessionNotes(c, ws)))
-	if note := collide.UnreadNote(collide.UnreadWindows(ws, root)); note != "" { // #253
+	sessions := worktreeSessionNotes(c, ws)
+	msg, has := codexContextMessage(overlaps, current, labelSessionNotes(ws, current, overlaps, sessions))
+	if note := unreadNote(ws, root, sessions); note != "" { // #253, #258
 		if has {
 			msg += "\n"
 		}
@@ -736,14 +737,18 @@ func hookCodexEdit(r io.Reader) int {
 			anyConfirmed = anyConfirmed || g.confirmed
 		}
 	}
+	// An unread window's session is named only with a collision, whose
+	// listing is read anyway (#258, owner pane; as the Claude hook).
+	unreadLive := sessionNote(nil)
 	if len(high) > 0 { // #250: name the live sessions in the other windows
 		note := worktreeSessionNotes(c, ws)
 		for i := range high {
 			high[i].entry.liveNote = note(high[i].entry.otherWorktree)
 		}
+		unreadLive = note
 	}
 	out, has := codexEditDecision(high, os.Getenv("WT_CODEX_HOOK_BLOCK") == "1" && anyConfirmed)
-	if out, has = withUnreadNote(out, has, collide.UnreadNote(collide.UnreadWindows(ws, root))); has { // #253
+	if out, has = withUnreadNote(out, has, unreadNote(ws, root, unreadLive)); has { // #253, #258
 		fmt.Println(out)
 	}
 	return 0

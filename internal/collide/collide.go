@@ -65,6 +65,15 @@ type Window struct {
 // window's (round 7).
 func (w Window) NotOurs() bool { return w.notOurs }
 
+// SessionsUnknown reports whether who works in w can't be told by its
+// listed path (#258): its files are another checkout's (NotOurs), or git
+// lists it by its git directory (gitx.ErrGitDirOnly: the main work tree of
+// a --separate-git-dir repository, whose work tree git does not say where;
+// round 8). A session works, and is recorded, in a work tree: neither.
+func (w Window) SessionsUnknown() bool {
+	return w.notOurs || w.Unread == gitx.ErrGitDirOnly.Error()
+}
+
 // Label is a short human identifier for a window.
 func (w Window) Label() string {
 	if w.Issue != "" {
@@ -1102,13 +1111,30 @@ func UnreadWindows(ws []Window, self string) []Window {
 // read (#253): who, git's reason, and that their uncommitted edits are not
 // compared, so a clear is only about the windows that were read. "" for none.
 // It never blocks: an unread window can't be tied to any path.
-func UnreadNote(unread []Window) string {
+func UnreadNote(unread []Window) string { return UnreadNoteWith(unread, nil) }
+
+// UnreadNoteWith is UnreadNote naming, after each window, the live sessions
+// working in its worktree: live(worktree) is a suffix such as " (live:
+// `api-worker`, idle; coordinate with SendMessage)", or "" (#258). wt can't
+// see an unread window's edits, so the session there is the one that knows
+// them. live is asked only for an unread window, so a command with none reads
+// no listing; nil names none. A window whose listed path is not its work
+// tree (SessionsUnknown: NotOurs, #257, or its git directory) is never
+// asked: a session working at that path works elsewhere (#258 review: the
+// main checkout's session was named for a worktree listed at its path).
+func UnreadNoteWith(unread []Window, live func(worktree string) string) string {
+	who := func(w Window) string {
+		if live == nil || w.SessionsUnknown() {
+			return w.Label()
+		}
+		return w.Label() + live(w.Worktree)
+	}
 	switch len(unread) {
 	case 0:
 		return ""
 	case 1:
 		w := unread[0]
-		note := fmt.Sprintf("window %s could not be read (%s): %s.", w.Label(), w.Unread, UnreadScope(w))
+		note := fmt.Sprintf("window %s could not be read (%s): %s.", who(w), w.Unread, UnreadScope(w))
 		if strings.HasPrefix(w.Unread, "git status: ") { // git's own failure, not gitx.ErrGitDirOnly
 			note += fmt.Sprintf(" Run `git status` in %s.", w.Worktree)
 		}
@@ -1116,7 +1142,7 @@ func UnreadNote(unread []Window) string {
 	}
 	parts := make([]string, len(unread))
 	for i, w := range unread {
-		parts[i] = fmt.Sprintf("%s at %s (%s)", w.Label(), w.Worktree, w.Unread)
+		parts[i] = fmt.Sprintf("%s at %s (%s)", who(w), w.Worktree, w.Unread)
 	}
 	return fmt.Sprintf("%d windows could not be read: %s. Edits wt could not read there are not compared.", len(unread), strings.Join(parts, "; "))
 }
