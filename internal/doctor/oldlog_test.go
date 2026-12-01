@@ -44,13 +44,28 @@ func TestOldLog(t *testing.T) {
 	// "wc.jsonl": only records too old to count.
 	write("wc", coord.Record{ID: "w1", Kind: coord.KindAnnounce, Window: "/x/wc", Session: "s1", TS: old, Hold: []string{"merge"}})
 
-	o := oldLog(home, "/x/repo.git", "/x/wa", now)
+	o := oldLog(home, "/x/repo.git", "/x/wa", 0, now)
 	if o == nil || o.Path != coord.LogPath(home, "wa") || o.Open != 2 || o.Holds != 1 {
 		t.Fatalf("bare repo, wa's old log: %+v, want %s with 2 open, 1 hold", o, coord.LogPath(home, "wa"))
 	}
 	if line := oldLogLine(o); !strings.Contains(line, o.Path) || !strings.Contains(line, "2 open announcement(s) written from here in the last day") ||
-		!strings.Contains(line, "1 with a hold") || !strings.Contains(line, "merge-pr") || !strings.Contains(line, "ends once") || strings.Contains(line, "—") {
+		!strings.Contains(line, "1 with a hold") || !strings.Contains(line, "no longer gate merge-pr") || !strings.Contains(line, "ends once") ||
+		strings.Contains(line, "mirrored") || strings.Contains(line, "—") {
 		t.Errorf("oldLogLine = %q", line)
+	}
+	// Round 2: a worktree whose path ends in a space is stamped without it.
+	if o := oldLog(home, "/x/repo.git", "/x/wa ", 0, now); o == nil || o.Open != 2 {
+		t.Errorf("wa, its path ending in a space: %+v, want 2 open", o)
+	}
+	// With coord_issue set, mirrored records are still read: said so.
+	if o := oldLog(home, "/x/repo.git", "/x/wa", 7, now); o == nil || o.Mirror != 7 ||
+		!strings.Contains(oldLogLine(o), "mirrored to issue #7, which still are and still gate merge-pr") {
+		t.Errorf("with coord_issue 7: %+v", o)
+	}
+	// Round 2: a clear lands in the current log (repo.jsonl): it counts.
+	write("repo", coord.Record{ID: "c1", Kind: coord.KindAllClear, Window: "/x/wa", Session: "s1", TS: ts, AckOf: "a1"})
+	if o := oldLog(home, "/x/repo.git", "/x/wa", 0, now); o == nil || o.Open != 1 || o.Holds != 0 {
+		t.Errorf("a1 cleared in the current log: %+v, want 1 open, 0 holds", o)
 	}
 	for _, tc := range []struct{ name, common, root string }{
 		{"normal layout: the name never changed", "/x/proj/.git", "/x/wa"},
@@ -60,7 +75,7 @@ func TestOldLog(t *testing.T) {
 		{"the old name is the new name", "/x/wa.git", "/x/wa"},
 		{"no git dir", "", "/x/wa"},
 	} {
-		if o := oldLog(home, tc.common, tc.root, now); o != nil {
+		if o := oldLog(home, tc.common, tc.root, 0, now); o != nil {
 			t.Errorf("%s: %+v, want none", tc.name, o)
 		}
 	}

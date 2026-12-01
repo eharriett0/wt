@@ -136,6 +136,8 @@ type OldLog struct {
 	Path  string `json:"path"`
 	Open  int    `json:"open_announcements"`
 	Holds int    `json:"holds"`
+	// Mirror: coord_issue, where records mirrored from it are still read.
+	Mirror int `json:"mirror_issue,omitempty"`
 }
 
 // Preflight is the create-time viability of worktree_root + base branch.
@@ -452,7 +454,7 @@ func coordHealth(c *config.Config) *CoordHealth {
 	h.Window, h.Session = self.Window, self.Session
 	_, h.SessionSource = coord.SessionToken(os.Getenv)
 	if common, err := gitx.CommonDir(); err == nil && home != "" {
-		h.OldLog = oldLog(home, common, c.Root, time.Now()) // #262
+		h.OldLog = oldLog(home, common, c.Root, c.CoordIssue, time.Now()) // #262
 	}
 	// Block reservations live in per-file ledgers (independent of THIS repo's coord
 	// log), so count them regardless of whether the per-repo log exists yet — else a
@@ -805,15 +807,20 @@ func repoName(c *config.Config) string {
 // name may be another repository's log (a worktree named main wrote
 // main.jsonl). Records are matched by this checkout's path, never a window
 // id: a pinned WT_WINDOW names one window in several repositories, and
-// another repository's live log read as ours (#262 review). Only the last
-// day counts: no wt command can clear a record there, so the notice ends
-// on its own, and a hold older than that is stale by default anyway.
-func oldLog(home, common, root string, now time.Time) *OldLog {
+// another repository's live log read as ours (#262 review); by the window
+// id that path is stamped as (coord.WindowID: a trailing space trimmed,
+// round 2). Only the last day counts, so the notice ends on its own (a
+// hold older than that is stale by default anyway), and a clear in the
+// current log counts too: `wt all-clear` writes there, and finds an old
+// record mirrored to coord_issue (round 2). mirror is coord_issue: records
+// mirrored there are still read, and oldLogLine says so.
+func oldLog(home, common, root string, mirror int, now time.Time) *OldLog {
 	if common == "" || filepath.Base(filepath.Clean(common)) == ".git" {
 		return nil
 	}
 	path := coord.LogPath(home, filepath.Base(root))
-	if path == coord.LogPath(home, coord.RepoName(common, root)) {
+	cur := coord.LogPath(home, coord.RepoName(common, root))
+	if path == cur {
 		return nil
 	}
 	// None for a missing file. Advisory, so a held lock costs a second, not
@@ -822,8 +829,15 @@ func oldLog(home, common, root string, now time.Time) *OldLog {
 	if err != nil {
 		return nil
 	}
-	o := &OldLog{Path: path}
-	for _, a := range coord.OpenFromWindow(recs, root) {
+	if now, err := coord.LoadForHook(cur); err == nil {
+		for _, r := range now {
+			if r.Kind == coord.KindAllClear {
+				recs = append(recs, r)
+			}
+		}
+	}
+	o := &OldLog{Path: path, Mirror: mirror}
+	for _, a := range coord.OpenFromWindow(recs, coord.WindowID("", root, "")) {
 		if t, err := time.Parse(time.RFC3339, a.TS); err != nil || now.Sub(t) > coord.SharedCheckoutWindow {
 			continue
 		}
@@ -840,9 +854,14 @@ func oldLog(home, common, root string, now time.Time) *OldLog {
 
 // oldLogLine is doctor's warning for o. Pure.
 func oldLogLine(o *OldLog) string {
+	lost := "are no longer read, and their holds no longer gate merge-pr. Re-announce what still matters with `wt announce`"
+	if o.Mirror > 0 {
+		lost = fmt.Sprintf("are no longer read from it, except those mirrored to issue #%d, which still are and still gate merge-pr. "+
+			"Re-announce only what still matters and was not mirrored", o.Mirror)
+	}
 	return fmt.Sprintf("old coord log %s is this checkout's own log from before #262 (this layout gave each worktree one): "+
-		"%d open announcement(s) written from here in the last day, %d with a hold, are no longer read, and its holds no longer gate merge-pr. "+
-		"Re-announce what still matters with `wt announce`; this notice ends once they are a day old.", o.Path, o.Open, o.Holds)
+		"%d open announcement(s) written from here in the last day, %d with a hold, %s; this notice ends once they are cleared or a day old.",
+		o.Path, o.Open, o.Holds, lost)
 }
 
 func boolStr(b bool) string {

@@ -131,6 +131,11 @@ func TestCoordLog_oneLogPerRepository(t *testing.T) {
 				rep.Coord.Path != coord.LogPath(home, tc.logName) {
 				t.Errorf("doctor --json coord: %+v (old %+v), want path %s and old_log %s with 1 open, 1 hold", rep.Coord, o, tc.logName, tc.oldName)
 			}
+			// With coord_issue set, the notice says mirrored records are still read.
+			t.Setenv("WT_COORD_ISSUE", "7")
+			if out, errOut := captureOutputForTest(t, func() { cmdDoctor(nil) }); !strings.Contains(out+errOut, "mirrored to issue #7") {
+				t.Errorf("wt doctor in %s with coord_issue 7 doesn't say mirrored records are still read:\n%s%s", b, out, errOut)
+			}
 		})
 	}
 }

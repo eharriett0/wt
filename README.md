@@ -383,8 +383,9 @@ symlink elsewhere) it is the git dir's name without `.git` (`repo.git` gives
 after each worktree, so announcements and holds never reached sibling
 windows. `wt doctor` names such an old log when it still holds open
 announcements written from the current checkout in the last day: they are no
-longer read, and their holds no longer gate `merge-pr`, so re-announce what
-still matters.
+longer read, and their holds no longer gate `merge-pr` (those mirrored to a
+`coord_issue` still are, and still do), so re-announce what still matters.
+The notice ends once they are cleared or a day old.
 
 **Rollout.** Windows still running wt v0.1.33 or v0.1.34 behave as before until
 they are upgraded: v0.1.33 records no session and exempts itself from every hold

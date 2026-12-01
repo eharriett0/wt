@@ -463,7 +463,7 @@ func RepoName(common, root string) string {
 	}
 	common = filepath.Clean(common)
 	parent := filepath.Base(filepath.Dir(common))
-	n := strings.TrimSuffix(filepath.Base(common), ".git")
+	n := strings.TrimSuffix(strings.TrimSpace(filepath.Base(common)), ".git") // "repo.git " too (slug trims the space later)
 	switch rest := strings.TrimLeft(n, "."); {
 	case rest == "":
 		return parent

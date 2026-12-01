@@ -866,10 +866,16 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   could read another repository's log: a worktree named `main` wrote
   `main.jsonl`. By path, never the window id (round 1: a pinned WT_WINDOW
   names one window in several repositories, and another repository's live
-  log read as ours); the last day only, since no wt command can clear a
-  record there, so the notice ends on its own. Read with `LoadForHook`
-  (a held lock costs 1s). A hold there no longer gates merge-pr. Two unrelated repositories with one
-  name still share a log, as before. Pinned by `TestRepoName`,
+  log read as ours), as `coord.WindowID` stamps it (a trailing space
+  trimmed, round 2); the last day only, so the notice ends on its own, and
+  minus the clears in the CURRENT log (`all-clear` writes there, and finds
+  an old record mirrored to `coord_issue`, round 2). Read with
+  `LoadForHook` (a held lock costs 1s). A hold there no longer gates
+  merge-pr, unless it was mirrored to `coord_issue`: mirrored records are
+  still read, so the notice says so (`OldLog.Mirror`, round 2). Two
+  unrelated repositories with one name still share a log, as before; so do
+  two projects whose git dirs share a name (`projA/bare.git`,
+  `projB/bare.git`; accepted, round 2). Pinned by `TestRepoName`,
   `TestOpenFromWindow`, `TestOldLog` and `TestCoordLog_oneLogPerRepository`
   (normal, bare, separate git dir, submodule: an announcement reaches the
   sibling's inbox, and doctor names the old log).

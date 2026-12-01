@@ -15,6 +15,7 @@ func TestRepoName(t *testing.T) {
 		{"/u/e/me/.git", "/u/e/me", "me"},                    // the main checkout itself
 		{"/srv/repos/me.git", "/srv/checkouts/me-co", "me"},  // bare: was "me-co"
 		{"/srv/repos/me.git/", "/srv/checkouts/other", "me"}, // a trailing slash
+		{"/srv/repos/me.git ", "/srv/checkouts/other", "me"}, // a trailing space
 		{"/x/sep.git", "/x/main", "sep"},                     // --separate-git-dir: was "main"
 		{"/x/super/.git/modules/sub", "/x/swb", "sub"},       // a submodule's linked worktree: was "swb"
 		{"/x/super/.git/modules/sub", "/x/super/sub", "sub"}, // the submodule's checkout
