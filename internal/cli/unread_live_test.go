@@ -573,3 +573,41 @@ func TestUnreadWindow_sharedDirIsDecidedByDirectory(t *testing.T) {
 		}
 	})
 }
+
+// #258 round 5: a listing that reads fine and lists nobody is known: no
+// live, and no live_unknown either (that is for what can't be read).
+func TestUnreadWindow_emptyListingIsKnown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake claude is a shell script")
+	}
+	hermeticGitT(t)
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	for _, k := range []string{"WT_SKIP_COLLISION", "WT_SESSION", "CODEX_SESSION_ID", "WT_WINDOW", "CLAUDE_CODE_EXECPATH", "WT_PEERS"} {
+		t.Setenv(k, "")
+	}
+	root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	gitT(t, root, "init", "-q", "-b", "main")
+	gitT(t, root, "config", "user.email", "t@t.test")
+	gitT(t, root, "config", "user.name", "t")
+	writeT(t, root, "notes.txt", "1\n2\n3\n")
+	gitT(t, root, "add", "-A")
+	gitT(t, root, "commit", "-qm", "base")
+	x := filepath.Join(dirs, "x")
+	gitT(t, root, "worktree", "add", "-q", "-b", "x", x, "main")
+	if err := os.Remove(filepath.Join(x, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	origTimeout := peers.Timeout
+	peers.Timeout = 30 * time.Second
+	t.Cleanup(func() { peers.Timeout = origTimeout })
+	t.Chdir(root)
+	if w, ok := unreadLiveJSON(t, "notes.txt")["x"]; !ok || len(w.Live) != 0 || w.LiveUnknown {
+		t.Errorf("x with an empty listing: %+v (listed %v), want unread, no session, known", w, ok)
+	}
+}

@@ -346,12 +346,13 @@ session is running on this machine:
   one that knows them. The JSON lists them as `live` (`session`, `name`,
   `status`) on the unread window, and says `live_unknown` when wt can't say
   who works there (the session listing or the log could not be read, the
-  window's path is another checkout's, or another window resolves to the
-  same directory): unknown, not "nobody there". The listing is
-  read only when a window is
-  unread, and the edit hooks name the session only when they show a
-  collision (they read the listing for it anyway): a window can stay unread
-  for days, and every edit would pay the listing.
+  window's path is another checkout's, or another window wt reads as this
+  repository's resolves to the same directory): unknown, not "nobody
+  there". For this note the listing is read only when a window is unread (a
+  collision reads it anyway), and the edit hooks name the session only when
+  they show a collision: a window can stay unread for days, and every edit
+  would pay the listing. Commits and pushes do pay it while a window stays
+  unread (up to about 2 seconds if `claude agents` hangs).
 - **An announcement or hold** (`inbox`, the per-turn hook, `merge-pr`'s hold
   gate, the status banner) names the live session that placed it, by its
   session id: `(live as \`api-worker\`, idle: ask it with SendMessage)`. A

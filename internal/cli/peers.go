@@ -72,8 +72,11 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 		}
 	}
 	return func(wt string) ([]peers.Peer, bool) {
-		if wt == "" || notOurs[wt] {
+		switch {
+		case wt == "":
 			return nil, true
+		case notOurs[wt]: // another checkout's path: whose session is unknown (round 5)
+			return nil, false
 		}
 		if ours2[realPath(wt)] > 1 {
 			return nil, false

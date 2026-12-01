@@ -727,10 +727,18 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   ~0.2s, and the per-turn context names the session each prompt. The JSON carries
   `live` (`LiveSession`: session, name, status) on `unread_windows` and on
   an unread status window (`worktreeSessions`, the lookup
-  `worktreeSessionNotes` renders; `nameUnreadLive`). The lookup is asked
-  only for an unread window, so a command with none runs no `claude`, and
-  each command builds ONE lookup, so a command with a collision too reads
-  the log once (the listing is memoized anyway); `wt status` and `wt check`
+  `worktreeSessionNotes` renders; `nameUnreadLive`). For the unread note the
+  lookup is asked only for an unread window, so a command with none (and no
+  collision, #250) runs no `claude`. ⚠ Cost while a window stays unread:
+  pre-push and pre-commit, which read neither before #258, now read the
+  listing (up to `peers.Timeout`, 2s, if it hangs) and the log (up to 1s on
+  a held lock) on every commit and push, and the per-turn hook reads the log
+  twice a prompt (its own block, then the lookup); accepted with the owner's
+  pane (round 5). ⚠ Known: `LoadForHook` reads the log unlocked after its 1s
+  wait, so a prune caught mid-rewrite reads no record, and the window reads
+  as nobody there rather than unknown (`sessions_unread` has the same blind
+  spot). Each command builds ONE lookup, so a command with a collision too
+  reads the log once (the listing is memoized anyway); `wt status` and `wt check`
   read it a second time when a window is unread (their banners and
   `other_sessions` read it too). The JSON says `live_unknown` when the
   listing or the log could not be read (or `WT_PEERS=0`), and when wt can't
