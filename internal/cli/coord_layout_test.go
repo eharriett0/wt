@@ -110,7 +110,7 @@ func TestCoordLog_oneLogPerRepository(t *testing.T) {
 				t.Fatal(err)
 			}
 			if out, errOut := captureOutputForTest(t, func() { cmdDoctor(nil) }); !strings.Contains(out+errOut, "old coord log "+coord.LogPath(home, tc.oldName)) ||
-				!strings.Contains(out+errOut, "1 open announcement(s) written from here in the last day and not mirrored to the coordination issue, 1 with a hold") {
+				!strings.Contains(out+errOut, "1 open announcement(s) written from here in the last day and not read back from the coordination issue, 1 with a hold") {
 				t.Errorf("wt doctor in %s doesn't name its old log %s.jsonl:\n%s%s", b, tc.oldName, out, errOut)
 			}
 			js, _ := captureOutputForTest(t, func() { cmdDoctor([]string{"--json"}) })
@@ -131,14 +131,15 @@ func TestCoordLog_oneLogPerRepository(t *testing.T) {
 				rep.Coord.Path != coord.LogPath(home, tc.logName) {
 				t.Errorf("doctor --json coord: %+v (old %+v), want path %s and old_log %s with 1 open, 1 hold", rep.Coord, o, tc.logName, tc.oldName)
 			}
-			// A hold mirrored to coord_issue is still read: not counted.
+			// A hold stamped for coord_issue but not readable from it (offline gh
+			// here: a failed post, or no gh) is lost too: counted (round 4).
 			if err := coord.Append(coord.LogPath(home, tc.oldName), coord.Record{ID: "old2", Kind: coord.KindAnnounce, Window: b, Session: "s-b",
 				Repo: tc.oldName, TS: time.Now().UTC().Format(time.RFC3339), Message: "mirrored hold", Hold: []string{"merge"}, Issue: 7}); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("WT_COORD_ISSUE", "7")
-			if out, errOut := captureOutputForTest(t, func() { cmdDoctor(nil) }); !strings.Contains(out+errOut, "1 open announcement(s) written from here in the last day and not mirrored") {
-				t.Errorf("wt doctor in %s with coord_issue 7 counts the mirrored hold:\n%s%s", b, out, errOut)
+			if out, errOut := captureOutputForTest(t, func() { cmdDoctor(nil) }); !strings.Contains(out+errOut, "2 open announcement(s) written from here in the last day and not read back from the coordination issue, 2 with a hold") {
+				t.Errorf("wt doctor in %s with coord_issue 7 and the issue unreadable doesn't count the stamped hold:\n%s%s", b, out, errOut)
 			}
 		})
 	}

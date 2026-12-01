@@ -857,7 +857,9 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   or its parent's name when that leaves nothing; a hidden name keeps its
   own after its parent's (`proj/.bare` gives `proj-bare`; round 1: named by
   the parent alone, `~/.dotfiles` and `~/.cfg` shared a log), except a
-  submodule's under `.git/modules/` (`.vim` stays `.vim`; round 3). Before, those layouts fell
+  submodule's, under any `modules` directory (`.git/modules/.vim`, a linked
+  superproject worktree's `.git/worktrees/<id>/modules/.vim`, `sup.git/modules/.vim`:
+  `.vim` stays `.vim`; rounds 3-4). Before, those layouts fell
   back to the WORKTREE's name: each worktree had its own log, so
   announcements, acks and holds never reached a sibling and `wt inbox` said
   clear (measured on v0.1.44). ⚠ Old per-worktree logs are NAMED, never read
@@ -870,10 +872,13 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   log read as ours), as `coord.WindowID` stamps it (a trailing space
   trimmed, round 2); the last day only, so the notice ends a day after
   they were written (no wt command can clear a record only that file
-  holds); never a record mirrored to the current `coord_issue` (its
-  `Issue`): that one is still read and cleared there (round 3: counting
-  it and merging the current log's clears brought a cleared one back
-  after `wt prune-coord`). An old name that opens the current log
+  holds); never a record the current `coord_issue`'s mirror holds
+  (`mirroredIDs`, read once and only for a record stamped for it): that
+  one is still read and cleared there (round 3: counting it and merging
+  the current log's clears brought a cleared one back after `wt
+  prune-coord`). The `Issue` stamp alone proves nothing (round 4: it is
+  set before the post, which can fail, and without gh the mirror is not
+  read): an unreadable mirror counts every record. An old name that opens the current log
   (`sameFile`: on APFS `myapp.jsonl` is `MyApp.jsonl`) is no old log
   (round 3: a live hold read as lost). Read with `LoadForHook` (a held
   lock costs 1s). A hold there no longer gates merge-pr. Two

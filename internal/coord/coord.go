@@ -453,9 +453,13 @@ func ShortToken(s string) string {
 // such log moves). A hidden name keeps its own after its directory's
 // ("proj/.bare" gives "proj-bare"): named by the directory alone, two
 // hidden git dirs in one directory (~/.dotfiles, ~/.cfg) shared a log
-// (#262 review); but a submodule's ("<super>/.git/modules/.vim") keeps its
-// name as is, unique there, as its log was named before (round 3: it moved
-// to "modules-vim"). Before #262 those layouts fell
+// (#262 review); but a submodule's (under a "modules" directory: a
+// superproject's ".git/modules/.vim", its linked worktree's
+// ".git/worktrees/<id>/modules/.vim", a bare or separate git dir's
+// "sup.git/modules/.vim") keeps its name as is, unique there, as its log
+// was named before (rounds 3-4: it moved to "modules-vim", and a linked
+// superproject worktree's submodule no longer shared the main one's log).
+// Before #262 those layouts fell
 // back to root's name, so each worktree had its own log and announcements
 // and holds never reached its siblings. root's name when there is no git
 // dir. Pure.
@@ -466,7 +470,7 @@ func RepoName(common, root string) string {
 	common = filepath.Clean(common)
 	parent := filepath.Base(filepath.Dir(common))
 	n := strings.TrimSuffix(strings.TrimSpace(filepath.Base(common)), ".git") // "repo.git " too (slug trims the space later)
-	submodule := strings.Contains(filepath.ToSlash(common), "/.git/modules/")
+	submodule := strings.Contains(filepath.ToSlash(common), "/modules/")
 	switch rest := strings.TrimLeft(n, "."); {
 	case rest == "":
 		return parent

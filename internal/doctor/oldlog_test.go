@@ -61,6 +61,18 @@ func TestOldLog(t *testing.T) {
 		t.Errorf("wa, its path ending in a space: %+v, want 2 open", o)
 	}
 	// Round 3: a record mirrored to coord_issue is still read: not counted.
+	// Round 4: only one the mirror holds; a stamp alone (a failed post, or no
+	// gh to read it with) counts.
+	orig := mirroredIDs
+	t.Cleanup(func() { mirroredIDs = orig })
+	asked := 0
+	mirroredIDs = func(issue int) map[string]bool {
+		asked++
+		if issue != 7 {
+			t.Errorf("mirror read for issue %d, want 7", issue)
+		}
+		return map[string]bool{"m3": true, "n1": true}
+	}
 	write("wm",
 		coord.Record{ID: "m3", Kind: coord.KindAnnounce, Window: "/x/wm", Session: "s1", TS: ts, Hold: []string{"merge"}, Issue: 7},
 		coord.Record{ID: "m4", Kind: coord.KindAnnounce, Window: "/x/wm", Session: "s1", TS: ts, Hold: []string{"merge"}},
@@ -71,6 +83,18 @@ func TestOldLog(t *testing.T) {
 	if o := oldLog(home, "/x/repo.git", "/x/wm", 8, now); o == nil || o.Open != 2 {
 		t.Errorf("wm with coord_issue 8, its record mirrored to 7: %+v, want 2 open", o)
 	}
+	if asked != 1 {
+		t.Errorf("the mirror was read %d times, want once (only for wm with coord_issue 7)", asked)
+	}
+	mirroredIDs = func(int) map[string]bool { return nil } // unreadable here
+	if o := oldLog(home, "/x/repo.git", "/x/wm", 7, now); o == nil || o.Open != 2 || o.Holds != 2 {
+		t.Errorf("wm, the mirror unreadable: %+v, want 2 open, 2 holds (a stamp is no proof)", o)
+	}
+	mirroredIDs = func(int) map[string]bool { return map[string]bool{"n1": true} } // m3's post failed
+	if o := oldLog(home, "/x/repo.git", "/x/wm", 7, now); o == nil || o.Open != 2 {
+		t.Errorf("wm, m3 stamped but not in the mirror: %+v, want 2 open", o)
+	}
+	mirroredIDs = func(int) map[string]bool { return map[string]bool{"m3": true, "n1": true} }
 	for _, tc := range []struct{ name, common, root string }{
 		{"normal layout: the name never changed", "/x/proj/.git", "/x/wa"},
 		{"another repository's log, its pinned window included", "/z/repo.git", "/z/main"},

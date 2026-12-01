@@ -379,12 +379,12 @@ when the repository's git dir is its `.git`; for any other git dir (a bare
 repository, a `--separate-git-dir` one, a submodule, a `.git` that is a
 symlink elsewhere) it is the git dir's name without `.git` (`repo.git` gives
 `repo`), and a hidden one is named with its directory (`proj/.bare` gives
-`proj-bare`). Before #262 (fixed after v0.1.45) those layouts named the log
+`proj-bare`), except a submodule's, which keeps its name (`.vim`). Before #262 (fixed after v0.1.45) those layouts named the log
 after each worktree, so announcements and holds never reached sibling
 windows. `wt doctor` names such an old log when it still holds open
 announcements written from the current checkout in the last day: they are no
 longer read, and their holds no longer gate `merge-pr`, so re-announce what
-still matters. Records mirrored to `coord_issue` are still read and are not
+still matters. Records wt reads back from the `coord_issue` mirror are not
 counted; the notice ends a day after the others were written.
 
 **Rollout.** Windows still running wt v0.1.33 or v0.1.34 behave as before until

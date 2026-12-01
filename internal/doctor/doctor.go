@@ -130,8 +130,8 @@ type CoordHealth struct {
 }
 
 // OldLog is a checkout's coordination log from before #262: Open
-// announcements written from this checkout in the last day, not mirrored
-// to coord_issue, are still open there, Holds of them with a hold.
+// announcements written from this checkout in the last day, not found in
+// coord_issue's mirror, are still open there, Holds of them with a hold.
 type OldLog struct {
 	Path  string `json:"path"`
 	Open  int    `json:"open_announcements"`
@@ -810,8 +810,10 @@ func repoName(c *config.Config) string {
 // round 2). Only the last day counts, so the notice ends on its own a day
 // after they were written (a hold older than that is stale by default
 // anyway; no wt command can clear a record only that file holds). mirror
-// is coord_issue: a record mirrored there (Issue) is still read, and
-// cleared there, so it is not counted (round 3: counting it, then
+// is coord_issue: a record found in its mirror (mirroredIDs) is still read,
+// and cleared there, so it is not counted; one only stamped for it is
+// (round 4: the stamp is set before the post, which can fail, and the
+// mirror can't be read without gh) (round 3: counting it, then
 // merging the current log's clears, brought a cleared one back after
 // `wt prune-coord`). An old name that opens the current log is no old log
 // (round 3: on APFS myapp.jsonl IS MyApp.jsonl, and a live hold read as
@@ -832,12 +834,19 @@ func oldLog(home, common, root string, mirror int, now time.Time) *OldLog {
 		return nil
 	}
 	o := &OldLog{Path: path}
+	var mirrored map[string]bool // read once, only for a record stamped for it
+	asked := false
 	for _, a := range coord.OpenFromWindow(recs, coord.WindowID("", root, "")) {
 		if t, err := time.Parse(time.RFC3339, a.TS); err != nil || now.Sub(t) > coord.SharedCheckoutWindow {
 			continue
 		}
 		if mirror > 0 && a.Issue == mirror {
-			continue
+			if !asked {
+				mirrored, asked = mirroredIDs(mirror), true
+			}
+			if mirrored[a.ID] {
+				continue
+			}
 		}
 		o.Open++
 		if len(a.Hold) > 0 {
@@ -853,9 +862,28 @@ func oldLog(home, common, root string, mirror int, now time.Time) *OldLog {
 // oldLogLine is doctor's warning for o. Pure.
 func oldLogLine(o *OldLog) string {
 	return fmt.Sprintf("old coord log %s is this checkout's own log from before #262 (this layout gave each worktree one): "+
-		"%d open announcement(s) written from here in the last day and not mirrored to the coordination issue, %d with a hold, "+
+		"%d open announcement(s) written from here in the last day and not read back from the coordination issue, %d with a hold, "+
 		"are no longer read, and their holds no longer gate merge-pr. Re-announce what still matters with `wt announce`; "+
 		"this notice ends a day after they were written.", o.Path, o.Open, o.Holds)
+}
+
+// mirroredIDs is the ids of the records mirrored to issue, as `wt inbox`
+// reads them back (remoteRecords); nil when they can't be read here (no gh,
+// not signed in, a failed read): then nothing counts as mirrored. A var, so
+// a test can say what the issue holds.
+var mirroredIDs = func(issue int) map[string]bool {
+	if !ghx.Present() || !ghx.Authed() {
+		return nil
+	}
+	bodies, err := ghx.IssueComments(fmt.Sprintf("%d", issue))
+	if err != nil {
+		return nil
+	}
+	ids := map[string]bool{}
+	for _, r := range coord.ParseMirroredRecords(bodies) {
+		ids[r.ID] = true
+	}
+	return ids
 }
 
 // sameFile reports whether a and b both exist and are one file: on a
