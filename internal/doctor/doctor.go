@@ -123,6 +123,19 @@ type CoordHealth struct {
 	Session       string                  `json:"session"`                  // token, or coord.SessionNone
 	SessionSource string                  `json:"session_source,omitempty"` // env var it came from; "" = none set
 	OtherSessions []coord.SessionActivity `json:"other_sessions,omitempty"`
+
+	// OldLog: this checkout's log from before #262 still holds open
+	// announcements written from here, which nothing reads now (oldLog).
+	OldLog *OldLog `json:"old_log,omitempty"`
+}
+
+// OldLog is a checkout's coordination log from before #262: Open
+// announcements written from this checkout are still open there, Holds of
+// them with a hold.
+type OldLog struct {
+	Path  string `json:"path"`
+	Open  int    `json:"open_announcements"`
+	Holds int    `json:"holds"`
 }
 
 // Preflight is the create-time viability of worktree_root + base branch.
@@ -438,6 +451,9 @@ func coordHealth(c *config.Config) *CoordHealth {
 	self := coord.CurrentSelf(os.Getenv, c.Root, branch)
 	h.Window, h.Session = self.Window, self.Session
 	_, h.SessionSource = coord.SessionToken(os.Getenv)
+	if common, err := gitx.CommonDir(); err == nil && home != "" {
+		h.OldLog = oldLog(home, common, c.Root, self) // #262
+	}
 	// Block reservations live in per-file ledgers (independent of THIS repo's coord
 	// log), so count them regardless of whether the per-repo log exists yet — else a
 	// block-only repo reports 0 while `wt holds` shows the reservation (#152).
@@ -590,6 +606,9 @@ func render(rep *Report) {
 		self := coord.Self{Window: h.Window, Session: h.Session}
 		if msg := coord.SharedCheckoutWarning(h.OtherSessions, self, time.Now()); msg != "" {
 			ui.Warn("%s", msg)
+		}
+		if h.OldLog != nil {
+			ui.Warn("%s", oldLogLine(h.OldLog))
 		}
 	}
 
@@ -769,13 +788,54 @@ func refExists(dir, ref string) bool {
 	return err == nil
 }
 
-// repoName is the MAIN worktree's dir name (stable across linked worktrees) —
-// the same anchor coordCtx uses for the shared coordination log.
+// repoName names the shared coordination log the way coordCtx does
+// (coord.RepoName, #262).
 func repoName(c *config.Config) string {
-	if common, err := gitx.CommonDir(); err == nil && filepath.Base(common) == ".git" {
-		return filepath.Base(filepath.Dir(common))
+	common, _ := gitx.CommonDir()
+	return coord.RepoName(common, c.Root)
+}
+
+// oldLog is this checkout's coordination log from before #262, when it
+// still holds open announcements written from this checkout (self's
+// window): a repository whose shared git dir is not "<main>/.git" (bare,
+// --separate-git-dir, a submodule with linked worktrees) gave each worktree
+// its own log, named by the worktree, and nothing reads it now. nil when
+// the name never changed, the file is gone or unreadable, or nothing open
+// there was written from here. Nothing is imported: that name may be
+// another repository's log (a worktree named main wrote main.jsonl).
+func oldLog(home, common, root string, self coord.Self) *OldLog {
+	if common == "" || filepath.Base(filepath.Clean(common)) == ".git" {
+		return nil
 	}
-	return filepath.Base(c.Root)
+	path := coord.LogPath(home, filepath.Base(root))
+	if path == coord.LogPath(home, coord.RepoName(common, root)) {
+		return nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	recs, err := coord.Load(path)
+	if err != nil {
+		return nil
+	}
+	open := coord.OpenFromWindow(recs, self.Window)
+	if len(open) == 0 {
+		return nil
+	}
+	o := &OldLog{Path: path, Open: len(open)}
+	for _, a := range open {
+		if len(a.Hold) > 0 {
+			o.Holds++
+		}
+	}
+	return o
+}
+
+// oldLogLine is doctor's warning for o. Pure.
+func oldLogLine(o *OldLog) string {
+	return fmt.Sprintf("old coord log %s is this checkout's own log from before #262 (this layout gave each worktree one): "+
+		"%d open announcement(s) written from here, %d with a hold, are no longer read, and its holds no longer gate merge-pr. "+
+		"Re-announce what still matters with `wt announce`.", o.Path, o.Open, o.Holds)
 }
 
 func boolStr(b bool) string {

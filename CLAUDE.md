@@ -847,6 +847,26 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   turn with only its own records) and
   `internal/peers`' tests (every failure is unknown; the timeout; the
   execpath fallback).
+- **One coordination log per repository, named from the shared git dir
+  (#262).** `coord.RepoName(common, root)` is the ONE name (`mainRepoName`,
+  doctor's `repoName`, `coordLogExists`; the record's `repo` field and the
+  block ledger's repo filter follow): `<main>/.git` gives the main
+  checkout's directory (unchanged, so no log moved); otherwise the git dir's
+  name with `.git` trimmed (a bare `repo.git`, a `--separate-git-dir`
+  `sep.git`, a submodule's `.git/modules/sub`), or its parent's name when
+  that leaves nothing or a hidden name (`.bare`). Before, those layouts fell
+  back to the WORKTREE's name: each worktree had its own log, so
+  announcements, acks and holds never reached a sibling and `wt inbox` said
+  clear (measured on v0.1.44). ⚠ Old per-worktree logs are NAMED, never read
+  (owner pane): doctor's `oldLog` reports this checkout's old log when it
+  still holds open announcements written from its window
+  (`coord.OpenFromWindow`), in text and JSON `old_log`. Importing could read
+  another repository's log: a worktree named `main` wrote `main.jsonl`. A
+  hold there no longer gates merge-pr. Two unrelated repositories with one
+  name still share a log, as before. Pinned by `TestRepoName`,
+  `TestOpenFromWindow`, `TestOldLog` and `TestCoordLog_oneLogPerRepository`
+  (normal, bare, separate git dir, submodule: an announcement reaches the
+  sibling's inbox, and doctor names the old log).
 - **Every write to a coordination log or block ledger holds its flock (#229).**
   `wt prune-coord` (`withLockedLog`) reads, truncates and rewrites the file
   under an exclusive flock, and `coord.Append` used to write with a bare

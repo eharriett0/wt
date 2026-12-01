@@ -373,6 +373,16 @@ to show, which costs about 140 ms. A session the listing doesn't show is never
 treated as gone, and a listing wt can't read changes nothing. `WT_PEERS=0`
 turns it off.
 
+**One log per repository.** Every window of a repository shares one log,
+`~/.wt/coordination/<name>.jsonl`. `<name>` is the main checkout's directory;
+for a bare repository, a `--separate-git-dir` one or a submodule with linked
+worktrees, it is the git dir's name without `.git` (`repo.git` gives `repo`).
+Before #262 (fixed after v0.1.45) those layouts gave each worktree its own log,
+so announcements and holds never reached sibling windows. `wt doctor` names
+such an old log when it still holds open announcements written from the
+current checkout: they are no longer read, and their holds no longer gate
+`merge-pr`, so re-announce what still matters.
+
 **Rollout.** Windows still running wt v0.1.33 or v0.1.34 behave as before until
 they are upgraded: v0.1.33 records no session and exempts itself from every hold
 placed in its own checkout; v0.1.34 treats a record with no session as every

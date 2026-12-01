@@ -444,6 +444,30 @@ func ShortToken(s string) string {
 	return s
 }
 
+// RepoName names a repository's coordination log, the same from each of its
+// worktrees (#262): they all resolve one shared git dir, common. When it is
+// "<main>/.git", the main checkout's directory name (unchanged, so no log
+// moves); else the git dir's own name with a trailing ".git" trimmed (a
+// bare "repo.git", a --separate-git-dir "sep.git", a submodule's
+// ".git/modules/sub"), or the name of the directory holding it when that
+// leaves nothing or a hidden name (".bare"). Before #262 those layouts fell
+// back to root's name, so each worktree had its own log and announcements
+// and holds never reached its siblings. root's name when there is no git
+// dir. Pure.
+func RepoName(common, root string) string {
+	if common == "" {
+		return filepath.Base(root)
+	}
+	common = filepath.Clean(common)
+	if filepath.Base(common) == ".git" {
+		return filepath.Base(filepath.Dir(common))
+	}
+	if n := strings.TrimSuffix(filepath.Base(common), ".git"); n != "" && !strings.HasPrefix(n, ".") {
+		return n
+	}
+	return filepath.Base(filepath.Dir(common))
+}
+
 // LogPath returns the coordination log path for repo under home's ~/.wt.
 func LogPath(home, repo string) string {
 	return filepath.Join(home, ".wt", "coordination", slug(repo)+".jsonl")
@@ -1265,6 +1289,20 @@ func OwnOpenAnnouncements(recs []Record, self Self) []Record {
 	var out []Record
 	for _, a := range announcements(recs) {
 		if self.Owns(a) && !cl[a.ID] {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// OpenFromWindow returns the open (not all-cleared) announcements, holds
+// among them, written from window by any session (#262: what a checkout's
+// old per-worktree log still holds). Pure.
+func OpenFromWindow(recs []Record, window string) []Record {
+	cl := cleared(recs)
+	var out []Record
+	for _, a := range announcements(recs) {
+		if a.Window == window && !cl[a.ID] {
 			out = append(out, a)
 		}
 	}
