@@ -646,8 +646,7 @@ func TestWindowKey(t *testing.T) {
 		fb, eb := os.Stat(b)
 		return ea == nil && eb == nil && os.SameFile(fa, fb)
 	}
-	keyer := newWindowKeyer()
-	key := func(p string) string { k, _ := keyer(p); return k }
+	key := newWindowKeyer()
 	for _, tc := range []struct{ name, a, b string }{
 		{"a symlink", filepath.Join(base, "link", "inner"), filepath.Join(abc, "inner")},
 		{"another case", filepath.Join(base, "ABC", "Inner"), filepath.Join(abc, "inner")},
@@ -663,27 +662,20 @@ func TestWindowKey(t *testing.T) {
 	if key(abc) == key(nfd) {
 		t.Error("two directories share a key")
 	}
-	// Round 8: a missing directory says so; its key is no identity.
-	if _, exists := keyer(filepath.Join(base, "link", "inner")); !exists {
-		t.Error("an existing directory, through a symlink: exists = false")
-	}
-	for _, p := range []string{filepath.Join(abc, "gone"), filepath.Join(abc, "gone", "x")} {
-		if _, exists := keyer(p); exists {
-			t.Errorf("%s, missing: exists = true", p)
-		}
-	}
 }
 
 // #258 round 8: the sessions of one directory recorded under two spellings
-// are listed in session order whatever order the map gives them.
+// are listed in session order whatever order the map gives them. Round 9:
+// a window id that is no path (a pinned WT_WINDOW) names no directory.
 func TestByDirectory(t *testing.T) {
-	fold := func(p string) (string, bool) { return strings.ToLower(p), true }
+	fold := func(p string) string { return strings.ToLower(p) }
 	for i := 0; i < 50; i++ {
 		by := byDirectory(map[string][]peers.Peer{
 			"/r/wb": {{SessionID: "s-b"}},
 			"/r/WB": {{SessionID: "s-c"}},
 			"/r/Wb": {{SessionID: "s-a"}, {SessionID: "s-d"}},
 			"/r/wc": {{SessionID: "s-e"}},
+			"wb":    {{SessionID: "s-f"}},
 		}, fold)
 		var ids []string
 		for _, p := range by["/r/wb"] {
@@ -896,4 +888,102 @@ func TestUnreadWindow_gitDirEntryNamesNoSession(t *testing.T) {
 	if all := out + errOut + sout + serr; strings.Contains(all, "main-worker") || !strings.Contains(all, "could not be read") {
 		t.Errorf("the git directory's window named with main-worker, or no unread note:\n%s", all)
 	}
+}
+
+// #258 round 9: a window whose path holds no .git is one where git doesn't
+// resolve that path, so a session working there records another: none
+// named there, with a session credited elsewhere, is unknown. A worktree
+// nested in the main checkout that lost its .git link (git there resolves
+// the checkout around it), and a submodule's checkout seen from its linked
+// worktree (listed by its modules dir), each with its session recorded
+// where git put it. Control: an unread worktree whose .git is there (its
+// index broken), with a session credited elsewhere, is known: nobody there.
+func TestUnreadWindow_noGitEntryIsUnknown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake claude is a shell script")
+	}
+	hermeticGitT(t)
+	offlineGH(t)
+	for _, k := range []string{"WT_SKIP_COLLISION", "WT_SESSION", "CODEX_SESSION_ID", "WT_WINDOW", "CLAUDE_CODE_EXECPATH", "WT_PEERS"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-self")
+	repo := func(t *testing.T) string {
+		t.Setenv("HOME", t.TempDir())
+		root := realDir(t, t.TempDir())
+		gitT(t, root, "init", "-q", "-b", "main")
+		gitT(t, root, "config", "user.email", "t@t.test")
+		gitT(t, root, "config", "user.name", "t")
+		writeT(t, root, "notes.txt", "1\n2\n3\n")
+		writeT(t, root, ".gitignore", ".claude/\n")
+		gitT(t, root, "add", "-A")
+		gitT(t, root, "commit", "-qm", "base")
+		return root
+	}
+	t.Run("nested, its .git link gone", func(t *testing.T) {
+		root := repo(t)
+		x := filepath.Join(root, ".claude", "worktrees", "x")
+		gitT(t, root, "worktree", "add", "-q", "-b", "x", x, "main")
+		if err := os.Remove(filepath.Join(x, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		liveFixture(t, root, root, "s-x", "x-worker") // git in x resolves root
+		t.Chdir(root)
+		if w, ok := unreadLiveJSON(t, "notes.txt")["x"]; !ok || len(w.Live) != 0 || !w.LiveUnknown {
+			t.Errorf("x, nested with no .git: %+v (listed %v), want no session, unknown", w, ok)
+		}
+	})
+	t.Run("control: its .git there", func(t *testing.T) {
+		root := repo(t)
+		x := filepath.Join(realDir(t, t.TempDir()), "x")
+		gitT(t, root, "worktree", "add", "-q", "-b", "x", x, "main")
+		writeT(t, filepath.Join(root, ".git", "worktrees", "x"), "index", "not an index\n")
+		liveFixture(t, root, root, "s-m", "main-worker")
+		t.Chdir(root)
+		if w, ok := unreadLiveJSON(t, "notes.txt")["x"]; !ok || len(w.Live) != 0 || w.LiveUnknown {
+			t.Errorf("x, its .git there, a session elsewhere: %+v (listed %v), want no session, known", w, ok)
+		}
+	})
+	t.Run("a submodule's checkout, listed by its modules dir", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		subSrc, super := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+		for _, d := range []string{subSrc, super} {
+			gitT(t, d, "init", "-q", "-b", "main")
+			gitT(t, d, "config", "user.email", "t@t.test")
+			gitT(t, d, "config", "user.name", "t")
+		}
+		writeT(t, subSrc, "s.txt", "a\n")
+		gitT(t, subSrc, "add", "-A")
+		gitT(t, subSrc, "commit", "-qm", "sub")
+		gitT(t, super, "commit", "-q", "--allow-empty", "-m", "super")
+		gitT(t, super, "-c", "protocol.file.allow=always", "submodule", "add", "-q", subSrc, "sub")
+		gitT(t, super, "commit", "-qm", "add sub")
+		sub, swb := filepath.Join(super, "sub"), filepath.Join(realDir(t, t.TempDir()), "swb")
+		gitT(t, sub, "worktree", "add", "-q", "-b", "swb", swb)
+		modules := filepath.Join(super, ".git", "modules", "sub")
+		writeT(t, modules, "index", "not an index\n")
+		liveFixture(t, swb, sub, "s-sub", "sub-worker")
+		t.Chdir(swb)
+		c, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		logPath, _ := coordCtx(c) // the log wt reads from swb
+		if err := coord.Append(logPath, coord.Record{ID: "p2", Kind: coord.KindPresence, Window: sub, Session: "s-sub", Repo: "repo", TS: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, w := range unreadLiveJSON(t, "s.txt") {
+			if w.Worktree != modules {
+				continue
+			}
+			found = true
+			if len(w.Live) != 0 || !w.LiveUnknown {
+				t.Errorf("the submodule's checkout, listed by %s: %+v, want no session, unknown", modules, w)
+			}
+		}
+		if !found {
+			t.Errorf("precondition: no unread window listed at %s", modules)
+		}
+	})
 }

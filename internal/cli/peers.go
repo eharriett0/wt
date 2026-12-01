@@ -43,12 +43,11 @@ func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
 // or its git directory, round 8) gets none: its path may resolve to
 // another window's, whose sessions aren't its. known is false when the
 // listing or the log could not be read (or WT_PEERS=0), for such a window,
-// when two windows of ours resolve to one directory, or when the window's
-// directory is missing and no record names it as spelled while some
-// session is credited elsewhere: none found is then unknown, never
-// "nobody there" (#258 review). Windows and records are matched by
-// windowKey, the directory's identity (rounds 6-7), which a missing
-// directory doesn't have (round 8).
+// when two windows of ours resolve to one directory, or when no record
+// names the window, its path holds no .git (gitEntryAt) and some session
+// is credited elsewhere: none found is then unknown, never "nobody there"
+// (#258 review). Windows and records are matched by windowKey, the
+// directory's identity (rounds 6-7).
 func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree string) (ps []peers.Peer, known bool) {
 	var once sync.Once
 	var by map[string][]peers.Peer
@@ -83,12 +82,11 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 		counted.Do(func() { // only when asked: it reads directories
 			for _, w := range ws {
 				if !w.SessionsUnknown() {
-					k, _ := key(w.Worktree)
-					ours2[k]++
+					ours2[key(w.Worktree)]++
 				}
 			}
 		})
-		k, exists := key(wt)
+		k := key(wt)
 		if ours2[k] > 1 {
 			return nil, false
 		}
@@ -127,25 +125,43 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 			by = byDirectory(sessionsByWindow(recs, live, mine, now), key)
 		})
 		ps := by[k]
-		if !exists && len(ps) == 0 && len(by) > 0 {
-			// Its directory is missing (an unmounted volume): it has no
-			// identity, and a session credited elsewhere may have recorded it
-			// in another spelling (round 8: git lists it as typed, a record has
-			// git's toplevel, the case on disk).
+		if len(ps) == 0 && len(by) > 0 && !gitEntryAt(wt) {
+			// No record names it, and a session working there may have
+			// recorded another path: git run there doesn't resolve this one.
+			// Its directory is missing (an unmounted volume: a record keeps
+			// git's toplevel, maybe in the case on disk, round 8), it lost
+			// its .git link (nested in a checkout, git resolves that
+			// checkout, round 9), or it is a git directory (a submodule's
+			// checkout listed by its modules dir, round 9). A session is
+			// credited elsewhere, maybe for it.
 			return nil, false
 		}
 		return ps, read
 	}
 }
 
+// gitEntryAt reports whether dir holds a .git (a file or a directory): only
+// then does git run there resolve dir itself, the path a session working
+// there records (#258 round 9). One lstat; git is never run.
+func gitEntryAt(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, ".git"))
+	return err == nil
+}
+
 // byDirectory merges sessionsByWindow's lists by key, the directory each
 // window names however its records spelled it, each list in session order
 // as sessionsByWindow's are (round 8: two spellings merged in map order,
-// so the names' order changed between runs). Pure given key.
-func byDirectory(byWindow map[string][]peers.Peer, key func(p string) (string, bool)) map[string][]peers.Peer {
+// so the names' order changed between runs). A window id that is no
+// absolute path (a pinned WT_WINDOW) names no directory and is left out
+// (round 9: keyed by identity, it matched one under wt's working
+// directory). Pure given key.
+func byDirectory(byWindow map[string][]peers.Peer, key func(p string) string) map[string][]peers.Peer {
 	by := map[string][]peers.Peer{}
 	for w, ps := range byWindow {
-		k, _ := key(w)
+		if !filepath.IsAbs(w) {
+			continue
+		}
+		k := key(w)
 		by[k] = append(by[k], ps...)
 	}
 	for _, ps := range by {
@@ -163,38 +179,34 @@ func byDirectory(byWindow map[string][]peers.Peer, key func(p string) (string, b
 // spelling on disk (another case, or a decomposed name on an HFS+ volume or
 // a Finder-made folder), so by spelling one window read as nobody there and
 // twins got past the shared-directory guard. Where no file id is available
-// the resolved path (realPath) is the key. exists is false when p itself
-// can't be stat'd: its key keeps the missing tail's spelling, which another
-// spelling of it doesn't share (round 8). One stat per path, memoized.
-func newWindowKeyer() func(p string) (key string, exists bool) {
-	type keyed struct {
-		key    string
-		exists bool
-	}
-	memo := map[string]keyed{}
-	return func(p string) (string, bool) {
-		if m, ok := memo[p]; ok {
-			return m.key, m.exists
+// the resolved path (realPath) is the key. A missing directory has no
+// identity: its tail keeps its spelling (see gitEntryAt). One stat per
+// path, memoized.
+func newWindowKeyer() func(p string) string {
+	memo := map[string]string{}
+	return func(p string) string {
+		if k, ok := memo[p]; ok {
+			return k
 		}
-		k, exists := windowKey(p)
-		memo[p] = keyed{k, exists}
-		return k, exists
+		k := windowKey(p)
+		memo[p] = k
+		return k
 	}
 }
 
 // windowKey is newWindowKeyer's key for p, unmemoized.
-func windowKey(p string) (string, bool) {
+func windowKey(p string) string {
 	q, tail := filepath.Clean(p), ""
 	for {
 		if fi, err := os.Stat(q); err == nil {
 			if id, ok := fileID(fi); ok {
-				return id + "\x00" + tail, tail == ""
+				return id + "\x00" + tail
 			}
-			return filepath.Join(realPath(q), tail), tail == ""
+			return filepath.Join(realPath(q), tail)
 		}
 		parent := filepath.Dir(q)
 		if parent == q {
-			return filepath.Clean(p), false
+			return filepath.Clean(p)
 		}
 		tail = filepath.Join(filepath.Base(q), tail)
 		q = parent

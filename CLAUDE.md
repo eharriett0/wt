@@ -747,12 +747,16 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   tree of a `--separate-git-dir` repository from a linked one, round 8; or a
   directory two windows of ours resolve to, by `windowKey`: a shared path
   with no `.git`, round 3, a symlinked twin, round 4, or a case twin, round
-  6; a not-ours window doesn't count, so an owner keeps its name; or the
-  window's directory is missing, an unmounted volume, and no record names
-  it as spelled while some session is credited elsewhere, round 8: a
-  missing directory has no identity, and its record may carry git's
-  toplevel in the case on disk); no `live` is then unknown, never "nobody
-  there" (#258 review, as `sessions_unread`).
+  6; a not-ours window doesn't count, so an owner keeps its name; or no
+  record names the window, its path holds no `.git` (`gitEntryAt`, one
+  lstat) and some session is credited elsewhere: git run there doesn't
+  resolve that path, so its session recorded another: a missing directory,
+  round 8, its record in git's toplevel case; a nested worktree that lost
+  its link, git resolving the checkout around it, round 9; a submodule's
+  checkout listed by its modules dir, round 9); no `live` is then unknown,
+  never "nobody there" (#258 review, as `sessions_unread`). A record whose
+  window is no absolute path (a pinned `WT_WINDOW`) names no directory
+  (`byDirectory`, round 9).
   ⚠ **Windows and records are matched by the directory's identity, not its
   spelling** (`windowKey`, memoized by `newWindowKeyer`; rounds 6-7): the
   file id (`fileID`: device and inode) of the path's deepest existing
@@ -781,7 +785,8 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `TestUnreadWindow_sharedDirIsDecidedByDirectory` (round 4: a symlinked
   twin, and an owner whose sibling is not ours),
   `TestUnreadWindow_missingDirectory`, `TestUnreadWindow_gitDirEntryNamesNoSession`,
-  `TestByDirectory` (round 8) and `TestUnreadNoteWith`;
+  `TestByDirectory` (round 8), `TestUnreadWindow_noGitEntryIsUnknown` (round
+  9) and `TestUnreadNoteWith`;
   (4) **`other_sessions`** (`coord.NameLive`:
   `status --json`, doctor, MCP; the `wt status` banner too, round 4)
   carries `name`/`status`, and `SharedCheckoutWarning` names a live latest

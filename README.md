@@ -347,9 +347,10 @@ session is running on this machine:
   `status`) on the unread window, and says `live_unknown` when wt can't say
   who works there (the session listing or the log could not be read, the
   window's path is another checkout's or its git directory, another window
-  wt reads as this repository's resolves to the same directory, or the
-  directory is missing and no record names it as git lists it): unknown,
-  not "nobody there". For this note the listing is read only when a
+  wt reads as this repository's resolves to the same directory, or no
+  record names the window while its path holds no `.git`, as a missing
+  directory or a worktree that lost its link, and a session is credited
+  elsewhere): unknown, not "nobody there". For this note the listing is read only when a
   window is unread (a collision reads it anyway), and the edit hooks name
   the session only when they show a collision: a window can stay unread
   for days, and every edit would pay the listing. Commits and pushes do

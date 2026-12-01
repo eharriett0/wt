@@ -1119,9 +1119,9 @@ func UnreadNote(unread []Window) string { return UnreadNoteWith(unread, nil) }
 // see an unread window's edits, so the session there is the one that knows
 // them. live is asked only for an unread window, so a command with none reads
 // no listing; nil names none. A window whose listed path is not its work
-// tree (NotOurs, #257) is never asked: a session working at that path works
-// in another checkout (#258 review: the main checkout's session was named
-// for a worktree listed at its path).
+// tree (SessionsUnknown: NotOurs, #257, or its git directory) is never
+// asked: a session working at that path works elsewhere (#258 review: the
+// main checkout's session was named for a worktree listed at its path).
 func UnreadNoteWith(unread []Window, live func(worktree string) string) string {
 	who := func(w Window) string {
 		if live == nil || w.SessionsUnknown() {
