@@ -11,28 +11,30 @@ import (
 // the shared git dir, not the worktree (each worktree had its own log).
 func TestRepoName(t *testing.T) {
 	for _, tc := range []struct{ common, root, want string }{
-		{"/u/e/me/.git", "/u/e/me-worktrees/feat-1", "me"},                    // linked worktree: the main checkout
-		{"/u/e/me/.git", "/u/e/me", "me"},                                     // the main checkout itself
-		{"/srv/repos/me.git", "/srv/checkouts/me-co", "me"},                   // bare: was "me-co"
-		{"/srv/repos/me.git/", "/srv/checkouts/other", "me"},                  // a trailing slash
-		{"/srv/repos/me.git ", "/srv/checkouts/other", "me"},                  // a trailing space
-		{"/x/sep.git", "/x/main", "sep"},                                      // --separate-git-dir: was "main"
-		{"/x/super/.git/modules/sub", "/x/swb", "sub"},                        // a submodule's linked worktree: was "swb"
-		{"/x/super/.git/modules/sub", "/x/super/sub", "sub"},                  // the submodule's checkout
-		{"/x/super/.git/modules/.vim", "/x/super/.vim", ".vim"},               // a hidden submodule keeps its name
-		{"/x/super/.git/modules/vendor/.tool", "/x/s/.tool", ".tool"},         // nested too (round 3)
-		{"/x/super/.git/worktrees/lane/modules/.vim", "/x/lane/.vim", ".vim"}, // a linked superproject worktree's (round 4)
-		{"/u/.cfg/modules/.vim", "/u/.vim", ".vim"},                           // a bare superproject's
-		{"/x/sup.git/modules/.vim", "/x/sup/.vim", ".vim"},                    // a separate git dir's
-		{"/x/proj/.bare", "/x/proj/lane", "proj-bare"},                        // a hidden git dir: its directory and its name
-		{"/x/proj/.bare/", "/x/proj/lane", "proj-bare"},                       // the same, slash-ended
-		{"/home/u/.dotfiles", "/home/u", "u-dotfiles"},                        // two hidden git dirs in one directory
-		{"/home/u/.cfg", "/home/u", "u-cfg"},                                  // are two logs (#262 review)
-		{"/x/proj/.git.git", "/x/proj/lane", "proj-git"},                      // trimmed to a hidden name
-		{"/x/proj/..git", "/x/proj/lane", "proj"},                             // trimmed to dots only
-		{"/x/proj/.git", "/x/proj/lane", "proj"},                              // a bare repository named .git
-		{"/x/gitdirs/myproj", "/x/co", "myproj"},                              // no .git suffix
-		{"", "/x/co", "co"},                                                   // no git dir
+		{"/u/e/me/.git", "/u/e/me-worktrees/feat-1", "me"},             // linked worktree: the main checkout
+		{"/u/e/me/.git", "/u/e/me", "me"},                              // the main checkout itself
+		{"/srv/repos/me.git", "/srv/checkouts/me-co", "me"},            // bare: was "me-co"
+		{"/srv/repos/me.git/", "/srv/checkouts/other", "me"},           // a trailing slash
+		{"/srv/repos/me.git ", "/srv/checkouts/other", "me"},           // a trailing space
+		{"/x/sep.git", "/x/main", "sep"},                               // --separate-git-dir: was "main"
+		{"/x/super/.git/modules/sub", "/x/swb", "sub"},                 // a submodule's linked worktree: was "swb"
+		{"/x/super/.git/modules/sub", "/x/super/sub", "sub"},           // the submodule's checkout
+		{"/x/super/.git/modules/.vim", "/x/super/.vim", "modules-vim"}, // a hidden submodule: its old .vim log moves (doctor names it)
+		{"/x/super/.git/modules/vendor/.tool", "/x/s/.tool", "vendor-tool"},
+		{"/x/super/.git/worktrees/lane/modules/.vim", "/x/lane/.vim", "modules-vim"}, // a linked superproject worktree's: the same log
+		{"/u/.cfg/modules/.vim", "/u/.vim", "modules-vim"},
+		{"/x/sup.git/modules/.vim", "/x/sup/.vim", "modules-vim"},
+		{"/x/infra/modules/projA/.bare", "/x/infra/modules/projA/main", "projA-bare"}, // two repositories under a modules
+		{"/x/infra/modules/projB/.bare", "/x/infra/modules/projB/main", "projB-bare"}, // directory: two logs (round 5)
+		{"/x/proj/.bare", "/x/proj/lane", "proj-bare"},                                // a hidden git dir: its directory and its name
+		{"/x/proj/.bare/", "/x/proj/lane", "proj-bare"},                               // the same, slash-ended
+		{"/home/u/.dotfiles", "/home/u", "u-dotfiles"},                                // two hidden git dirs in one directory
+		{"/home/u/.cfg", "/home/u", "u-cfg"},                                          // are two logs (#262 review)
+		{"/x/proj/.git.git", "/x/proj/lane", "proj-git"},                              // trimmed to a hidden name
+		{"/x/proj/..git", "/x/proj/lane", "proj"},                                     // trimmed to dots only
+		{"/x/proj/.git", "/x/proj/lane", "proj"},                                      // a bare repository named .git
+		{"/x/gitdirs/myproj", "/x/co", "myproj"},                                      // no .git suffix
+		{"", "/x/co", "co"},                                                           // no git dir
 	} {
 		if got := RepoName(tc.common, tc.root); got != tc.want {
 			t.Errorf("RepoName(%q, %q) = %q, want %q", tc.common, tc.root, got, tc.want)

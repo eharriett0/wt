@@ -856,10 +856,13 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `sep.git`, a submodule's `.git/modules/sub`, a `.git` symlinked elsewhere),
   or its parent's name when that leaves nothing; a hidden name keeps its
   own after its parent's (`proj/.bare` gives `proj-bare`; round 1: named by
-  the parent alone, `~/.dotfiles` and `~/.cfg` shared a log), except a
-  submodule's, under any `modules` directory (`.git/modules/.vim`, a linked
-  superproject worktree's `.git/worktrees/<id>/modules/.vim`, `sup.git/modules/.vim`:
-  `.vim` stays `.vim`; rounds 3-4). Before, those layouts fell
+  the parent alone, `~/.dotfiles` and `~/.cfg` shared a log), a hidden
+  submodule's too (`.git/modules/.vim` and a linked superproject
+  worktree's `.git/worktrees/<id>/modules/.vim` both give `modules-vim`,
+  one log; its old `.vim` log is named by doctor). ⚠ No path test for
+  "is a submodule's": rounds 3-4 tried `/.git/modules/` (missed linked
+  worktrees) and `/modules/` (round 5: `infra/modules/projA/.bare` and
+  `projB/.bare` shared one log). Before, those layouts fell
   back to the WORKTREE's name: each worktree had its own log, so
   announcements, acks and holds never reached a sibling and `wt inbox` said
   clear (measured on v0.1.44). ⚠ Old per-worktree logs are NAMED, never read
