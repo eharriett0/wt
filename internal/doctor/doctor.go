@@ -130,8 +130,8 @@ type CoordHealth struct {
 }
 
 // OldLog is a checkout's coordination log from before #262: Open
-// announcements written from this checkout are still open there, Holds of
-// them with a hold.
+// announcements written from this checkout in the last day are still open
+// there, Holds of them with a hold.
 type OldLog struct {
 	Path  string `json:"path"`
 	Open  int    `json:"open_announcements"`
@@ -452,7 +452,7 @@ func coordHealth(c *config.Config) *CoordHealth {
 	h.Window, h.Session = self.Window, self.Session
 	_, h.SessionSource = coord.SessionToken(os.Getenv)
 	if common, err := gitx.CommonDir(); err == nil && home != "" {
-		h.OldLog = oldLog(home, common, c.Root, self) // #262
+		h.OldLog = oldLog(home, common, c.Root, time.Now()) // #262
 	}
 	// Block reservations live in per-file ledgers (independent of THIS repo's coord
 	// log), so count them regardless of whether the per-repo log exists yet — else a
@@ -796,14 +796,19 @@ func repoName(c *config.Config) string {
 }
 
 // oldLog is this checkout's coordination log from before #262, when it
-// still holds open announcements written from this checkout (self's
-// window): a repository whose shared git dir is not "<main>/.git" (bare,
-// --separate-git-dir, a submodule with linked worktrees) gave each worktree
-// its own log, named by the worktree, and nothing reads it now. nil when
-// the name never changed, the file is gone or unreadable, or nothing open
-// there was written from here. Nothing is imported: that name may be
-// another repository's log (a worktree named main wrote main.jsonl).
-func oldLog(home, common, root string, self coord.Self) *OldLog {
+// still holds announcements written from this checkout in the last day
+// and still open: a repository whose shared git dir is not "<main>/.git"
+// (bare, --separate-git-dir, a submodule, a .git symlinked elsewhere)
+// named its log after the worktree, and nothing reads that one now. nil
+// when the name never changed, the file is gone or unreadable, or nothing
+// recent and open there was written from here. Nothing is imported: that
+// name may be another repository's log (a worktree named main wrote
+// main.jsonl). Records are matched by this checkout's path, never a window
+// id: a pinned WT_WINDOW names one window in several repositories, and
+// another repository's live log read as ours (#262 review). Only the last
+// day counts: no wt command can clear a record there, so the notice ends
+// on its own, and a hold older than that is stale by default anyway.
+func oldLog(home, common, root string, now time.Time) *OldLog {
 	if common == "" || filepath.Base(filepath.Clean(common)) == ".git" {
 		return nil
 	}
@@ -811,22 +816,24 @@ func oldLog(home, common, root string, self coord.Self) *OldLog {
 	if path == coord.LogPath(home, coord.RepoName(common, root)) {
 		return nil
 	}
-	if _, err := os.Stat(path); err != nil {
-		return nil
-	}
-	recs, err := coord.Load(path)
+	// None for a missing file. Advisory, so a held lock costs a second, not
+	// Load's 5.
+	recs, err := coord.LoadForHook(path)
 	if err != nil {
 		return nil
 	}
-	open := coord.OpenFromWindow(recs, self.Window)
-	if len(open) == 0 {
-		return nil
-	}
-	o := &OldLog{Path: path, Open: len(open)}
-	for _, a := range open {
+	o := &OldLog{Path: path}
+	for _, a := range coord.OpenFromWindow(recs, root) {
+		if t, err := time.Parse(time.RFC3339, a.TS); err != nil || now.Sub(t) > coord.SharedCheckoutWindow {
+			continue
+		}
+		o.Open++
 		if len(a.Hold) > 0 {
 			o.Holds++
 		}
+	}
+	if o.Open == 0 {
+		return nil
 	}
 	return o
 }
@@ -834,8 +841,8 @@ func oldLog(home, common, root string, self coord.Self) *OldLog {
 // oldLogLine is doctor's warning for o. Pure.
 func oldLogLine(o *OldLog) string {
 	return fmt.Sprintf("old coord log %s is this checkout's own log from before #262 (this layout gave each worktree one): "+
-		"%d open announcement(s) written from here, %d with a hold, are no longer read, and its holds no longer gate merge-pr. "+
-		"Re-announce what still matters with `wt announce`.", o.Path, o.Open, o.Holds)
+		"%d open announcement(s) written from here in the last day, %d with a hold, are no longer read, and its holds no longer gate merge-pr. "+
+		"Re-announce what still matters with `wt announce`; this notice ends once they are a day old.", o.Path, o.Open, o.Holds)
 }
 
 func boolStr(b bool) string {

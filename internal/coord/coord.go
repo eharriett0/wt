@@ -445,12 +445,15 @@ func ShortToken(s string) string {
 }
 
 // RepoName names a repository's coordination log, the same from each of its
-// worktrees (#262): they all resolve one shared git dir, common. When it is
-// "<main>/.git", the main checkout's directory name (unchanged, so no log
-// moves); else the git dir's own name with a trailing ".git" trimmed (a
-// bare "repo.git", a --separate-git-dir "sep.git", a submodule's
-// ".git/modules/sub"), or the name of the directory holding it when that
-// leaves nothing or a hidden name (".bare"). Before #262 those layouts fell
+// worktrees (#262): they all resolve one shared git dir, common. Its own
+// name with a trailing ".git" trimmed (a bare "repo.git", a
+// --separate-git-dir "sep.git", a submodule's ".git/modules/sub"); when
+// that leaves nothing, the name of the directory holding it, so
+// "<main>/.git" gives the main checkout's directory name (unchanged: no
+// such log moves). A hidden name keeps its own after its directory's
+// ("proj/.bare" gives "proj-bare"): named by the directory alone, two
+// hidden git dirs in one directory (~/.dotfiles, ~/.cfg) shared a log
+// (#262 review). Before #262 those layouts fell
 // back to root's name, so each worktree had its own log and announcements
 // and holds never reached its siblings. root's name when there is no git
 // dir. Pure.
@@ -459,13 +462,15 @@ func RepoName(common, root string) string {
 		return filepath.Base(root)
 	}
 	common = filepath.Clean(common)
-	if filepath.Base(common) == ".git" {
-		return filepath.Base(filepath.Dir(common))
+	parent := filepath.Base(filepath.Dir(common))
+	n := strings.TrimSuffix(filepath.Base(common), ".git")
+	switch rest := strings.TrimLeft(n, "."); {
+	case rest == "":
+		return parent
+	case rest != n:
+		return parent + "-" + rest
 	}
-	if n := strings.TrimSuffix(filepath.Base(common), ".git"); n != "" && !strings.HasPrefix(n, ".") {
-		return n
-	}
-	return filepath.Base(filepath.Dir(common))
+	return n
 }
 
 // LogPath returns the coordination log path for repo under home's ~/.wt.

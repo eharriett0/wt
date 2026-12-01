@@ -18,9 +18,13 @@ func TestRepoName(t *testing.T) {
 		{"/x/sep.git", "/x/main", "sep"},                     // --separate-git-dir: was "main"
 		{"/x/super/.git/modules/sub", "/x/swb", "sub"},       // a submodule's linked worktree: was "swb"
 		{"/x/super/.git/modules/sub", "/x/super/sub", "sub"}, // the submodule's checkout
-		{"/x/proj/.bare", "/x/proj/lane", "proj"},            // a hidden git dir: its directory
-		{"/x/proj/.bare/", "/x/proj/lane", "proj"},           // the same, slash-ended
-		{"/x/proj/.git.git", "/x/proj/lane", "proj"},         // trimmed to a hidden name
+		{"/x/proj/.bare", "/x/proj/lane", "proj-bare"},       // a hidden git dir: its directory and its name
+		{"/x/proj/.bare/", "/x/proj/lane", "proj-bare"},      // the same, slash-ended
+		{"/home/u/.dotfiles", "/home/u", "u-dotfiles"},       // two hidden git dirs in one directory
+		{"/home/u/.cfg", "/home/u", "u-cfg"},                 // are two logs (#262 review)
+		{"/x/proj/.git.git", "/x/proj/lane", "proj-git"},     // trimmed to a hidden name
+		{"/x/proj/..git", "/x/proj/lane", "proj"},            // trimmed to dots only
+		{"/x/proj/.git", "/x/proj/lane", "proj"},             // a bare repository named .git
 		{"/x/gitdirs/myproj", "/x/co", "myproj"},             // no .git suffix
 		{"", "/x/co", "co"},                                  // no git dir
 	} {

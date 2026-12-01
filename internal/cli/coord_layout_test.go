@@ -110,7 +110,7 @@ func TestCoordLog_oneLogPerRepository(t *testing.T) {
 				t.Fatal(err)
 			}
 			if out, errOut := captureOutputForTest(t, func() { cmdDoctor(nil) }); !strings.Contains(out+errOut, "old coord log "+coord.LogPath(home, tc.oldName)) ||
-				!strings.Contains(out+errOut, "1 open announcement(s) written from here, 1 with a hold") {
+				!strings.Contains(out+errOut, "1 open announcement(s) written from here in the last day, 1 with a hold") {
 				t.Errorf("wt doctor in %s doesn't name its old log %s.jsonl:\n%s%s", b, tc.oldName, out, errOut)
 			}
 			js, _ := captureOutputForTest(t, func() { cmdDoctor([]string{"--json"}) })

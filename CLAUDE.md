@@ -853,16 +853,22 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   block ledger's repo filter follow): `<main>/.git` gives the main
   checkout's directory (unchanged, so no log moved); otherwise the git dir's
   name with `.git` trimmed (a bare `repo.git`, a `--separate-git-dir`
-  `sep.git`, a submodule's `.git/modules/sub`), or its parent's name when
-  that leaves nothing or a hidden name (`.bare`). Before, those layouts fell
+  `sep.git`, a submodule's `.git/modules/sub`, a `.git` symlinked elsewhere),
+  or its parent's name when that leaves nothing; a hidden name keeps its
+  own after its parent's (`proj/.bare` gives `proj-bare`; round 1: named by
+  the parent alone, `~/.dotfiles` and `~/.cfg` shared a log). Before, those layouts fell
   back to the WORKTREE's name: each worktree had its own log, so
   announcements, acks and holds never reached a sibling and `wt inbox` said
   clear (measured on v0.1.44). ⚠ Old per-worktree logs are NAMED, never read
   (owner pane): doctor's `oldLog` reports this checkout's old log when it
-  still holds open announcements written from its window
-  (`coord.OpenFromWindow`), in text and JSON `old_log`. Importing could read
-  another repository's log: a worktree named `main` wrote `main.jsonl`. A
-  hold there no longer gates merge-pr. Two unrelated repositories with one
+  still holds open announcements written from this checkout's PATH in the
+  last day (`coord.OpenFromWindow`), in text and JSON `old_log`. Importing
+  could read another repository's log: a worktree named `main` wrote
+  `main.jsonl`. By path, never the window id (round 1: a pinned WT_WINDOW
+  names one window in several repositories, and another repository's live
+  log read as ours); the last day only, since no wt command can clear a
+  record there, so the notice ends on its own. Read with `LoadForHook`
+  (a held lock costs 1s). A hold there no longer gates merge-pr. Two unrelated repositories with one
   name still share a log, as before. Pinned by `TestRepoName`,
   `TestOpenFromWindow`, `TestOldLog` and `TestCoordLog_oneLogPerRepository`
   (normal, bare, separate git dir, submodule: an announcement reaches the
