@@ -980,7 +980,7 @@ func statusReport(c *config.Config, asJSON, blocking bool) int {
 		fmt.Println("   " + ui.Dim(w.Worktree))
 		if w.Unread != "" { // #253: never "(no changes)"
 			live := ""
-			if !w.NotOurs() { // its path is another checkout's (#258 review)
+			if !w.SessionsUnknown() { // its path is another checkout's, or its git dir (#258 review)
 				live = note(w.Worktree)
 			}
 			fmt.Println("   " + ui.Yellow("⚠ UNREAD: "+w.Unread+": "+collide.UnreadScope(w)+live))

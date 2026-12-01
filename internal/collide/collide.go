@@ -65,6 +65,15 @@ type Window struct {
 // window's (round 7).
 func (w Window) NotOurs() bool { return w.notOurs }
 
+// SessionsUnknown reports whether who works in w can't be told by its
+// listed path (#258): its files are another checkout's (NotOurs), or git
+// lists it by its git directory (gitx.ErrGitDirOnly: the main work tree of
+// a --separate-git-dir repository, whose work tree git does not say where;
+// round 8). A session works, and is recorded, in a work tree: neither.
+func (w Window) SessionsUnknown() bool {
+	return w.notOurs || w.Unread == gitx.ErrGitDirOnly.Error()
+}
+
 // Label is a short human identifier for a window.
 func (w Window) Label() string {
 	if w.Issue != "" {
@@ -1115,7 +1124,7 @@ func UnreadNote(unread []Window) string { return UnreadNoteWith(unread, nil) }
 // for a worktree listed at its path).
 func UnreadNoteWith(unread []Window, live func(worktree string) string) string {
 	who := func(w Window) string {
-		if live == nil || w.notOurs {
+		if live == nil || w.SessionsUnknown() {
 			return w.Label()
 		}
 		return w.Label() + live(w.Worktree)

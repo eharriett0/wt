@@ -80,6 +80,17 @@ func TestUnreadNoteWith(t *testing.T) {
 	if got := UnreadNoteWith([]Window{foreign}, live); strings.Contains(got, "live:") || len(asked) != 0 {
 		t.Errorf("a window listed at another checkout's path: %q, asked %v; want no session, nothing asked", got, asked)
 	}
+	// Nor one git lists by its git directory (the main work tree of a
+	// --separate-git-dir repository): no session works at that path
+	// (round 8).
+	asked = nil
+	gitDir := Window{Worktree: "/r/wb", Branch: "main", Unread: gitx.ErrGitDirOnly.Error()}
+	if !gitDir.SessionsUnknown() || !foreign.SessionsUnknown() || wb.SessionsUnknown() {
+		t.Errorf("SessionsUnknown: git dir %v, foreign %v, wb %v; want true, true, false", gitDir.SessionsUnknown(), foreign.SessionsUnknown(), wb.SessionsUnknown())
+	}
+	if got := UnreadNoteWith([]Window{gitDir}, live); strings.Contains(got, "live:") || len(asked) != 0 {
+		t.Errorf("a window listed by its git directory: %q, asked %v; want no session, nothing asked", got, asked)
+	}
 }
 
 func TestUnreadNote(t *testing.T) {

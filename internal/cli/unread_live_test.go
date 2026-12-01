@@ -646,7 +646,8 @@ func TestWindowKey(t *testing.T) {
 		fb, eb := os.Stat(b)
 		return ea == nil && eb == nil && os.SameFile(fa, fb)
 	}
-	key := newWindowKeyer()
+	keyer := newWindowKeyer()
+	key := func(p string) string { k, _ := keyer(p); return k }
 	for _, tc := range []struct{ name, a, b string }{
 		{"a symlink", filepath.Join(base, "link", "inner"), filepath.Join(abc, "inner")},
 		{"another case", filepath.Join(base, "ABC", "Inner"), filepath.Join(abc, "inner")},
@@ -661,6 +662,36 @@ func TestWindowKey(t *testing.T) {
 	}
 	if key(abc) == key(nfd) {
 		t.Error("two directories share a key")
+	}
+	// Round 8: a missing directory says so; its key is no identity.
+	if _, exists := keyer(filepath.Join(base, "link", "inner")); !exists {
+		t.Error("an existing directory, through a symlink: exists = false")
+	}
+	for _, p := range []string{filepath.Join(abc, "gone"), filepath.Join(abc, "gone", "x")} {
+		if _, exists := keyer(p); exists {
+			t.Errorf("%s, missing: exists = true", p)
+		}
+	}
+}
+
+// #258 round 8: the sessions of one directory recorded under two spellings
+// are listed in session order whatever order the map gives them.
+func TestByDirectory(t *testing.T) {
+	fold := func(p string) (string, bool) { return strings.ToLower(p), true }
+	for i := 0; i < 50; i++ {
+		by := byDirectory(map[string][]peers.Peer{
+			"/r/wb": {{SessionID: "s-b"}},
+			"/r/WB": {{SessionID: "s-c"}},
+			"/r/Wb": {{SessionID: "s-a"}, {SessionID: "s-d"}},
+			"/r/wc": {{SessionID: "s-e"}},
+		}, fold)
+		var ids []string
+		for _, p := range by["/r/wb"] {
+			ids = append(ids, p.SessionID)
+		}
+		if got := strings.Join(ids, ","); got != "s-a,s-b,s-c,s-d" || len(by) != 2 {
+			t.Fatalf("run %d: /r/wb's sessions %s (%d directories), want s-a,s-b,s-c,s-d (2)", i, got, len(by))
+		}
 	}
 }
 
@@ -760,4 +791,109 @@ func TestUnreadWindow_caseSpellingsAreOneDirectory(t *testing.T) {
 			}
 		}
 	})
+}
+
+// #258 round 8: a window whose directory is missing (a locked worktree on an
+// unmounted volume) has no identity to match a record by. A record naming
+// it as git lists it names its session; one spelling it another way (git's
+// toplevel carries the case on disk) leaves it unknown, never "nobody
+// there"; with no session credited anywhere, nobody is there.
+func TestUnreadWindow_missingDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake claude is a shell script")
+	}
+	hermeticGitT(t)
+	offlineGH(t)
+	for _, k := range []string{"WT_SKIP_COLLISION", "WT_SESSION", "CODEX_SESSION_ID", "WT_WINDOW", "CLAUDE_CODE_EXECPATH", "WT_PEERS"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-self")
+	setup := func(t *testing.T) (root, wv string) {
+		t.Setenv("HOME", t.TempDir())
+		root, dirs := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+		gitT(t, root, "init", "-q", "-b", "main")
+		gitT(t, root, "config", "user.email", "t@t.test")
+		gitT(t, root, "config", "user.name", "t")
+		writeT(t, root, "notes.txt", "1\n2\n3\n")
+		gitT(t, root, "add", "-A")
+		gitT(t, root, "commit", "-qm", "base")
+		wv = filepath.Join(dirs, "wv")
+		gitT(t, root, "worktree", "add", "-q", "-b", "wv", wv, "main")
+		gitT(t, root, "worktree", "lock", wv)
+		if err := os.Rename(wv, filepath.Join(dirs, "unmounted")); err != nil {
+			t.Fatal(err)
+		}
+		return root, wv
+	}
+	t.Run("recorded as listed", func(t *testing.T) {
+		root, wv := setup(t)
+		liveFixture(t, root, wv, "s-v", "vol-worker")
+		t.Chdir(root)
+		if w, ok := unreadLiveJSON(t, "notes.txt")["wv"]; !ok || len(w.Live) != 1 || w.Live[0].Name != "vol-worker" || w.LiveUnknown {
+			t.Errorf("wv, missing, its record spelled as listed: %+v (listed %v), want vol-worker named", w, ok)
+		}
+	})
+	t.Run("recorded in another spelling", func(t *testing.T) {
+		root, wv := setup(t)
+		liveFixture(t, root, filepath.Join(filepath.Dir(wv), "WV"), "s-v", "vol-worker")
+		t.Chdir(root)
+		if w, ok := unreadLiveJSON(t, "notes.txt")["wv"]; !ok || len(w.Live) != 0 || !w.LiveUnknown {
+			t.Errorf("wv, missing, its record in another case: %+v (listed %v), want no session, unknown", w, ok)
+		}
+	})
+	t.Run("nobody credited", func(t *testing.T) {
+		root, wv := setup(t)
+		liveFixture(t, root, wv, "s-v", "vol-worker")
+		t.Setenv("HOME", t.TempDir()) // s-v is still listed; no log, no record
+		t.Chdir(root)
+		if w, ok := unreadLiveJSON(t, "notes.txt")["wv"]; !ok || len(w.Live) != 0 || w.LiveUnknown {
+			t.Errorf("wv, missing, no session credited anywhere: %+v (listed %v), want no session, known", w, ok)
+		}
+	})
+}
+
+// #258 round 8: git lists the main work tree of a --separate-git-dir
+// repository by its git directory, where no session works. From a linked
+// worktree the main window is never named with a session, even one recorded
+// at that path, and its JSON says unknown.
+func TestUnreadWindow_gitDirEntryNamesNoSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake claude is a shell script")
+	}
+	hermeticGitT(t)
+	offlineGH(t)
+	t.Setenv("HOME", t.TempDir())
+	for _, k := range []string{"WT_SKIP_COLLISION", "WT_SESSION", "CODEX_SESSION_ID", "WT_WINDOW", "CLAUDE_CODE_EXECPATH", "WT_PEERS"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-self")
+	base := realDir(t, t.TempDir())
+	sep, work, wb := filepath.Join(base, "sep.git"), filepath.Join(base, "main"), filepath.Join(base, "wb")
+	gitT(t, base, "init", "-q", "-b", "main", "--separate-git-dir", sep, work)
+	gitT(t, work, "config", "user.email", "t@t.test")
+	gitT(t, work, "config", "user.name", "t")
+	writeT(t, work, "notes.txt", "1\n2\n3\n")
+	gitT(t, work, "add", "-A")
+	gitT(t, work, "commit", "-qm", "base")
+	gitT(t, work, "worktree", "add", "-q", "-b", "wb", wb, "main")
+	liveFixture(t, work, sep, "s-m", "main-worker")
+	t.Chdir(wb)
+	c, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath, _ := coordCtx(c) // the log wt reads from wb
+	if err := coord.Append(logPath, coord.Record{ID: "p2", Kind: coord.KindPresence, Window: sep, Session: "s-m", Repo: "repo", TS: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	if w, ok := unreadLiveJSON(t, "notes.txt")["main"]; !ok || len(w.Live) != 0 || !w.LiveUnknown {
+		t.Errorf("main, listed by its git directory: %+v (listed %v), want no session, unknown", w, ok)
+	}
+	peers.Reset()
+	out, errOut := captureOutputForTest(t, func() { cmdCheck([]string{"notes.txt"}) })
+	peers.Reset()
+	sout, serr := captureOutputForTest(t, func() { cmdStatus(nil) })
+	if all := out + errOut + sout + serr; strings.Contains(all, "main-worker") || !strings.Contains(all, "could not be read") {
+		t.Errorf("the git directory's window named with main-worker, or no unread note:\n%s", all)
+	}
 }

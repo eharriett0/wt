@@ -742,11 +742,17 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   read it a second time when a window is unread (their banners and
   `other_sessions` read it too). The JSON says `live_unknown` when the
   listing or the log could not be read (or `WT_PEERS=0`), and when wt can't
-  tell whose session works at the window's path (`NotOurs`, or a directory
-  two windows of ours resolve to, by `windowKey`: a shared path with no
-  `.git`, round 3, a symlinked twin, round 4, or a case twin, round 6; a
-  not-ours window doesn't count, so an owner keeps its name); no `live` is
-  then unknown, never "nobody there" (#258 review, as `sessions_unread`).
+  tell whose session works at the window's path (`SessionsUnknown`: `NotOurs`,
+  or git lists it by its git directory, `gitx.ErrGitDirOnly`, the main work
+  tree of a `--separate-git-dir` repository from a linked one, round 8; or a
+  directory two windows of ours resolve to, by `windowKey`: a shared path
+  with no `.git`, round 3, a symlinked twin, round 4, or a case twin, round
+  6; a not-ours window doesn't count, so an owner keeps its name; or the
+  window's directory is missing, an unmounted volume, and no record names
+  it as spelled while some session is credited elsewhere, round 8: a
+  missing directory has no identity, and its record may carry git's
+  toplevel in the case on disk); no `live` is then unknown, never "nobody
+  there" (#258 review, as `sessions_unread`).
   ⚠ **Windows and records are matched by the directory's identity, not its
   spelling** (`windowKey`, memoized by `newWindowKeyer`; rounds 6-7): the
   file id (`fileID`: device and inode) of the path's deepest existing
@@ -758,9 +764,10 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   Finder-made folder, round 7), so by spelling the window read as nobody
   there (#250's collision notes missed it too) and a twin got past the
   shared-directory guard. One stat a path, and only when a lookup is
-  asked. Status's
-  `UNREAD` line calls the note function itself, with the same `NotOurs`
-  guard. Besides
+  asked. Sessions merged from two spellings are listed in session order
+  (`byDirectory`, round 8: map order flipped them between runs). Status's
+  `UNREAD` line calls the note function itself, with the same
+  `SessionsUnknown` guard. Besides
   this session's ids, the listed session that is wt's PARENT process is never
   named (`os.Getppid()`): `wt mcp` reads its env once, at spawn, so after a
   /clear, or with no id passed, it named its own client (#258 review; only
@@ -772,7 +779,9 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   a readable window runs no listing), `TestUnreadWindow_notOursNamesNoSession`,
   `TestUnreadWindow_sharedPathNamesNoSession`,
   `TestUnreadWindow_sharedDirIsDecidedByDirectory` (round 4: a symlinked
-  twin, and an owner whose sibling is not ours) and `TestUnreadNoteWith`;
+  twin, and an owner whose sibling is not ours),
+  `TestUnreadWindow_missingDirectory`, `TestUnreadWindow_gitDirEntryNamesNoSession`,
+  `TestByDirectory` (round 8) and `TestUnreadNoteWith`;
   (4) **`other_sessions`** (`coord.NameLive`:
   `status --json`, doctor, MCP; the `wt status` banner too, round 4)
   carries `name`/`status`, and `SharedCheckoutWarning` names a live latest

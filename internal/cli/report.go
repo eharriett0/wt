@@ -621,9 +621,10 @@ type UnreadWindow struct {
 	// Live: the live sessions working there (#258), the ones to ask.
 	// LiveUnknown: wt can't say who works there: the session listing or the
 	// coordination log could not be read (or WT_PEERS=0), or the window's
-	// path is another checkout's, or a directory another window of ours
-	// resolves to as well. No Live is then unknown, never "nobody there"
-	// (#258 review).
+	// path is another checkout's or its git directory
+	// (collide.Window.SessionsUnknown), or a directory another window of
+	// ours resolves to as well, or a missing directory no record names as
+	// spelled. No Live is then unknown, never "nobody there" (#258 review).
 	Live        []LiveSession `json:"live,omitempty"`
 	LiveUnknown bool          `json:"live_unknown,omitempty"`
 }
@@ -654,7 +655,7 @@ func unreadWindowsPayload(ws []collide.Window, find func(worktree string) ([]pee
 		u := UnreadWindow{Window: w.Label(), Worktree: w.Worktree, Error: w.Unread, NotCompared: collide.NotCompared(w)}
 		switch {
 		case find == nil:
-		case w.NotOurs(): // its path is another checkout's: whose session is unknown (#258 review)
+		case w.SessionsUnknown(): // its path is another checkout's, or its git dir: whose session is unknown (#258 review)
 			u.LiveUnknown = true
 		default:
 			ps, known := find(w.Worktree)
@@ -995,7 +996,7 @@ func nameUnreadLive(p *StatusPayload, ws []collide.Window, find func(worktree st
 	for i, w := range ws {
 		switch {
 		case w.Unread == "" || i >= len(p.Windows):
-		case w.NotOurs(): // its path is another checkout's (#258 review)
+		case w.SessionsUnknown(): // its path is another checkout's, or its git dir (#258 review)
 			p.Windows[i].LiveUnknown = true
 		default:
 			ps, known := find(w.Worktree)

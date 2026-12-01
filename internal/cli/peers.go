@@ -38,22 +38,24 @@ func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
 // worktreeSessions finds the live sessions working in a worktree. On first
 // use it reads the listing and this repository's coordination log once: the
 // callers ask only when they have another window's collision, or an unread
-// window (#258), to show. A window of ws whose listed path is not this
-// repository's work tree gets none: its path may resolve to another
-// window's, whose sessions aren't its (#257 round 7). known is false when
-// the listing or the log could not be read (or WT_PEERS=0), when the path is
-// a not-ours window's, or when two windows of ours resolve to one
-// directory: none found is then unknown, never "nobody there" (#258
-// review). Windows and records are matched by windowKey, the directory as
-// it is listed on disk (round 6: a case-folding volume spells one directory
-// two ways).
+// window (#258), to show. A window of ws whose listed path is not its work
+// tree (collide.Window.SessionsUnknown: another checkout's, #257 round 7,
+// or its git directory, round 8) gets none: its path may resolve to
+// another window's, whose sessions aren't its. known is false when the
+// listing or the log could not be read (or WT_PEERS=0), for such a window,
+// when two windows of ours resolve to one directory, or when the window's
+// directory is missing and no record names it as spelled while some
+// session is credited elsewhere: none found is then unknown, never
+// "nobody there" (#258 review). Windows and records are matched by
+// windowKey, the directory's identity (rounds 6-7), which a missing
+// directory doesn't have (round 8).
 func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree string) (ps []peers.Peer, known bool) {
 	var once sync.Once
 	var by map[string][]peers.Peer
 	read := false
 	notOurs, ours := map[string]bool{}, map[string]bool{}
 	for _, w := range ws {
-		if w.NotOurs() {
+		if w.SessionsUnknown() {
 			notOurs[w.Worktree] = true
 		} else {
 			ours[w.Worktree] = true // a path git lists for two windows (round 8)
@@ -75,17 +77,19 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 		switch {
 		case wt == "":
 			return nil, true
-		case notOurs[wt]: // another checkout's path: whose session is unknown (round 5)
+		case notOurs[wt]: // another checkout's path, or a git dir: whose session is unknown (rounds 5, 8)
 			return nil, false
 		}
 		counted.Do(func() { // only when asked: it reads directories
 			for _, w := range ws {
-				if !w.NotOurs() {
-					ours2[key(w.Worktree)]++
+				if !w.SessionsUnknown() {
+					k, _ := key(w.Worktree)
+					ours2[k]++
 				}
 			}
 		})
-		if ours2[key(wt)] > 1 {
+		k, exists := key(wt)
+		if ours2[k] > 1 {
 			return nil, false
 		}
 		once.Do(func() {
@@ -120,14 +124,34 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 					mine[p.SessionID] = true
 				}
 			}
-			by = map[string][]peers.Peer{}
-			for w, ps := range sessionsByWindow(recs, live, mine, now) {
-				k := key(w) // the directory as listed, however each was spelled
-				by[k] = append(by[k], ps...)
-			}
+			by = byDirectory(sessionsByWindow(recs, live, mine, now), key)
 		})
-		return by[key(wt)], read
+		ps := by[k]
+		if !exists && len(ps) == 0 && len(by) > 0 {
+			// Its directory is missing (an unmounted volume): it has no
+			// identity, and a session credited elsewhere may have recorded it
+			// in another spelling (round 8: git lists it as typed, a record has
+			// git's toplevel, the case on disk).
+			return nil, false
+		}
+		return ps, read
 	}
+}
+
+// byDirectory merges sessionsByWindow's lists by key, the directory each
+// window names however its records spelled it, each list in session order
+// as sessionsByWindow's are (round 8: two spellings merged in map order,
+// so the names' order changed between runs). Pure given key.
+func byDirectory(byWindow map[string][]peers.Peer, key func(p string) (string, bool)) map[string][]peers.Peer {
+	by := map[string][]peers.Peer{}
+	for w, ps := range byWindow {
+		k, _ := key(w)
+		by[k] = append(by[k], ps...)
+	}
+	for _, ps := range by {
+		sort.SliceStable(ps, func(i, j int) bool { return ps[i].SessionID < ps[j].SessionID })
+	}
+	return by
 }
 
 // newWindowKeyer returns the key a window and a session's record are
@@ -139,32 +163,38 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 // spelling on disk (another case, or a decomposed name on an HFS+ volume or
 // a Finder-made folder), so by spelling one window read as nobody there and
 // twins got past the shared-directory guard. Where no file id is available
-// the resolved path (realPath) is the key. One stat per path, memoized.
-func newWindowKeyer() func(p string) string {
-	memo := map[string]string{}
-	return func(p string) string {
-		if k, ok := memo[p]; ok {
-			return k
+// the resolved path (realPath) is the key. exists is false when p itself
+// can't be stat'd: its key keeps the missing tail's spelling, which another
+// spelling of it doesn't share (round 8). One stat per path, memoized.
+func newWindowKeyer() func(p string) (key string, exists bool) {
+	type keyed struct {
+		key    string
+		exists bool
+	}
+	memo := map[string]keyed{}
+	return func(p string) (string, bool) {
+		if m, ok := memo[p]; ok {
+			return m.key, m.exists
 		}
-		k := windowKey(p)
-		memo[p] = k
-		return k
+		k, exists := windowKey(p)
+		memo[p] = keyed{k, exists}
+		return k, exists
 	}
 }
 
 // windowKey is newWindowKeyer's key for p, unmemoized.
-func windowKey(p string) string {
+func windowKey(p string) (string, bool) {
 	q, tail := filepath.Clean(p), ""
 	for {
 		if fi, err := os.Stat(q); err == nil {
 			if id, ok := fileID(fi); ok {
-				return id + "\x00" + tail
+				return id + "\x00" + tail, tail == ""
 			}
-			return filepath.Join(realPath(q), tail)
+			return filepath.Join(realPath(q), tail), tail == ""
 		}
 		parent := filepath.Dir(q)
 		if parent == q {
-			return filepath.Clean(p)
+			return filepath.Clean(p), false
 		}
 		tail = filepath.Join(filepath.Base(q), tail)
 		q = parent
