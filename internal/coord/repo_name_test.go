@@ -19,6 +19,7 @@ func TestRepoName(t *testing.T) {
 		{"/x/super/.git/modules/sub", "/x/swb", "sub"},       // a submodule's linked worktree: was "swb"
 		{"/x/super/.git/modules/sub", "/x/super/sub", "sub"}, // the submodule's checkout
 		{"/x/proj/.bare", "/x/proj/lane", "proj"},            // a hidden git dir: its directory
+		{"/x/proj/.bare/", "/x/proj/lane", "proj"},           // the same, slash-ended
 		{"/x/proj/.git.git", "/x/proj/lane", "proj"},         // trimmed to a hidden name
 		{"/x/gitdirs/myproj", "/x/co", "myproj"},             // no .git suffix
 		{"", "/x/co", "co"},                                  // no git dir

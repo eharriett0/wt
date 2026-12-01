@@ -49,7 +49,7 @@ func TestOldLog(t *testing.T) {
 		common, root string
 		window       string
 	}{
-		{"normal layout: the name never changed", "/x/wa/.git", "/x/wa", "/x/wa"},
+		{"normal layout: the name never changed", "/x/proj/.git", "/x/wa", "/x/wa"},
 		{"another repository's log: nothing from here", "/x/sep.git", "/x/main", "/x/main"},
 		{"nothing open from this window", "/x/repo.git", "/x/wa", "/x/elsewhere"},
 		{"no old log", "/x/repo.git", "/x/wb", "/x/wb"},
