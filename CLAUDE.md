@@ -733,7 +733,7 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   pre-push and pre-commit, which read neither before #258, now read the
   listing (up to `peers.Timeout`, 2s, if it hangs) and the log (up to 1s on
   a held lock) on every commit and push, and the per-turn hook reads the log
-  twice a prompt (its own block, then the lookup); accepted with the owner's
+  twice a prompt (the lookup, then its own block); accepted with the owner's
   pane (round 5). ⚠ Known: `LoadForHook` reads the log unlocked after its 1s
   wait, so a prune caught mid-rewrite reads no record, and the window reads
   as nobody there rather than unknown (`sessions_unread` has the same blind
@@ -756,9 +756,12 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   its link, git resolving the checkout around it, round 9; a submodule's
   checkout listed by its modules dir, round 9); no `live` is then unknown,
   never "nobody there" (#258 review, as `sessions_unread`). A record whose
-  window is no absolute path (a pinned `WT_WINDOW`) names no directory
-  (`sessionsByWindow`, rounds 9-10: resolved, a symlink of that name in
-  wt's working directory made it one).
+  window is no absolute path (a pinned `WT_WINDOW`) names no directory: it
+  is never resolved (`sessionsByWindow`, rounds 9-10: a symlink of that
+  name in wt's working directory made it one), and its session goes under
+  `unplacedKey`, which no window has; while one is live, a window no
+  record names is unknown, `.git` or not (round 11: round 9 dropped it,
+  and a window read as nobody there).
   ⚠ **Windows and records are matched by the directory's identity, not its
   spelling** (`windowKey`, memoized by `newWindowKeyer`; rounds 6-7): the
   file id (`fileID`: device and inode) of the path's deepest existing
@@ -769,7 +772,8 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   (another case, round 6; a decomposed name on an HFS+ volume or a
   Finder-made folder, round 7), so by spelling the window read as nobody
   there (#250's collision notes missed it too) and a twin got past the
-  shared-directory guard. One stat a path, and only when a lookup is
+  shared-directory guard. One stat per existing path (one more per missing
+  component), and only when a lookup is
   asked. Sessions merged from two spellings are listed in session order
   (`byDirectory`, round 8: map order flipped them between runs). Status's
   `UNREAD` line calls the note function itself, with the same

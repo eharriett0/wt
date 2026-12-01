@@ -44,9 +44,10 @@ func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
 // another window's, whose sessions aren't its. known is false when the
 // listing or the log could not be read (or WT_PEERS=0), for such a window,
 // when two windows of ours resolve to one directory, or when no record
-// names the window, its path holds no .git (gitEntryAt) and some session
-// is credited elsewhere: none found is then unknown, never "nobody there"
-// (#258 review). Windows and records are matched by windowKey, the
+// names the window and either a live session records no directory (a
+// pinned WT_WINDOW, unplacedKey) or its path holds no .git (gitEntryAt)
+// and some session is credited elsewhere: none found is then unknown,
+// never "nobody there" (#258 review). Windows and records are matched by windowKey, the
 // directory's identity (rounds 6-7).
 func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree string) (ps []peers.Peer, known bool) {
 	var once sync.Once
@@ -125,9 +126,13 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 			by = byDirectory(sessionsByWindow(recs, live, mine, now), key)
 		})
 		ps := by[k]
-		if len(ps) == 0 && len(by) > 0 && !gitEntryAt(wt) {
+		if len(ps) == 0 && (len(by[unplacedKey]) > 0 || len(by) > 0 && !gitEntryAt(wt)) {
 			// No record names it, and a session working there may have
-			// recorded another path: git run there doesn't resolve this one.
+			// recorded none, or another path. A live session pinned to a
+			// window id records no directory at all: while one is live,
+			// nobody there is unproven anywhere (round 11: round 9 dropped it,
+			// and a window read as nobody there). And git run where the path
+			// holds no .git doesn't resolve that path.
 			// Its directory is missing (an unmounted volume: a record keeps
 			// git's toplevel, maybe in the case on disk, round 8), it lost
 			// its .git link (nested in a checkout, git resolves that
@@ -150,14 +155,25 @@ func gitEntryAt(dir string) bool {
 	return err == nil
 }
 
+// unplacedKey is byDirectory's key for the sessions whose window names no
+// directory (no absolute path: a pinned WT_WINDOW). No window has it, so
+// they name no window, but they are live and work where wt can't see
+// (#258 round 11). windowKey never returns it: it starts with a NUL.
+const unplacedKey = "\x00unplaced"
+
 // byDirectory merges sessionsByWindow's lists by key, the directory each
 // window names however its records spelled it, each list in session order
 // as sessionsByWindow's are (round 8: two spellings merged in map order,
-// so the names' order changed between runs). Pure given key.
+// so the names' order changed between runs). A window that is no absolute
+// path is never keyed (a stat would read it under wt's working directory):
+// its sessions go under unplacedKey. Pure given key.
 func byDirectory(byWindow map[string][]peers.Peer, key func(p string) string) map[string][]peers.Peer {
 	by := map[string][]peers.Peer{}
 	for w, ps := range byWindow {
-		k := key(w)
+		k := unplacedKey
+		if filepath.IsAbs(w) {
+			k = key(w)
+		}
 		by[k] = append(by[k], ps...)
 	}
 	for _, ps := range by {
@@ -177,7 +193,7 @@ func byDirectory(byWindow map[string][]peers.Peer, key func(p string) string) ma
 // twins got past the shared-directory guard. Where no file id is available
 // the resolved path (realPath) is the key. A missing directory has no
 // identity: its tail keeps its spelling (see gitEntryAt). One stat per
-// path, memoized.
+// existing path, one more per missing component; memoized.
 func newWindowKeyer() func(p string) string {
 	memo := map[string]string{}
 	return func(p string) string {
@@ -281,12 +297,13 @@ func sessionsByWindow(recs []coord.Record, live map[string]peers.Peer, self map[
 	by := map[string][]peers.Peer{}
 	for _, id := range ids {
 		// A window id that is no absolute path (a pinned WT_WINDOW) names no
-		// directory: resolved, it named one under wt's working directory, so
-		// the answer depended on where wt ran (#258 rounds 9-10).
-		if !filepath.IsAbs(worked[id].window) {
-			continue
+		// directory, and is kept as given: resolved, it named one under wt's
+		// working directory, so the answer depended on where wt ran (#258
+		// rounds 9-10). Its session stays listed (round 11).
+		w := worked[id].window
+		if filepath.IsAbs(w) {
+			w = realPath(w)
 		}
-		w := realPath(worked[id].window)
 		by[w] = append(by[w], live[id])
 	}
 	return by

@@ -623,9 +623,10 @@ type UnreadWindow struct {
 	// coordination log could not be read (or WT_PEERS=0), or the window's
 	// path is another checkout's or its git directory
 	// (collide.Window.SessionsUnknown), or a directory another window of
-	// ours resolves to as well, or no record names it while its path holds
-	// no .git and a session is credited elsewhere (worktreeSessions). No
-	// Live is then unknown, never "nobody there" (#258 review).
+	// ours resolves to as well, or no record names it while a live session
+	// records no directory (a pinned WT_WINDOW), or its path holds no .git
+	// and a session is credited elsewhere (worktreeSessions). No Live is
+	// then unknown, never "nobody there" (#258 review).
 	Live        []LiveSession `json:"live,omitempty"`
 	LiveUnknown bool          `json:"live_unknown,omitempty"`
 }

@@ -323,9 +323,9 @@ func TestCollisions_nameTheLiveSessionInTheOtherWindow(t *testing.T) {
 	}
 }
 
-// #258 rounds 9-10: a record whose window is no absolute path (a pinned
-// WT_WINDOW) credits its session to no directory, wherever wt runs: a
-// symlink of that name in wt's working directory made it one.
+// #258 rounds 9-11: a record whose window is no absolute path (a pinned
+// WT_WINDOW) is kept as given, never resolved, wherever wt runs: a
+// symlink of that name in wt's working directory made it a directory.
 func TestSessionsByWindow_relativeWindowNamesNoDirectory(t *testing.T) {
 	base := realDir(t, t.TempDir())
 	wb := filepath.Join(base, "wb")
@@ -339,7 +339,7 @@ func TestSessionsByWindow_relativeWindowNamesNoDirectory(t *testing.T) {
 	now := time.Now()
 	recs := []coord.Record{{Kind: coord.KindPresence, Window: "lane", Session: "s", TS: now.Add(-time.Minute).UTC().Format(time.RFC3339)}}
 	live := map[string]peers.Peer{"s": {SessionID: "s", Name: "lane-worker", PID: 11}}
-	if by := sessionsByWindow(recs, live, nil, now); len(by) != 0 {
-		t.Errorf("sessionsByWindow with a relative window, a symlink of its name here = %v, want none", by)
+	if by := sessionsByWindow(recs, live, nil, now); len(by) != 1 || len(by["lane"]) != 1 {
+		t.Errorf("sessionsByWindow with a relative window, a symlink of its name here = %v, want s under lane, unresolved", by)
 	}
 }

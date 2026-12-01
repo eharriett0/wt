@@ -665,7 +665,9 @@ func TestWindowKey(t *testing.T) {
 }
 
 // #258 round 8: the sessions of one directory recorded under two spellings
-// are listed in session order whatever order the map gives them.
+// are listed in session order whatever order the map gives them. Round 11:
+// a window that is no absolute path is never keyed; its sessions go under
+// unplacedKey.
 func TestByDirectory(t *testing.T) {
 	fold := func(p string) string { return strings.ToLower(p) }
 	for i := 0; i < 50; i++ {
@@ -674,13 +676,19 @@ func TestByDirectory(t *testing.T) {
 			"/r/WB": {{SessionID: "s-c"}},
 			"/r/Wb": {{SessionID: "s-a"}, {SessionID: "s-d"}},
 			"/r/wc": {{SessionID: "s-e"}},
-		}, fold)
+			"lane":  {{SessionID: "s-f"}},
+		}, func(p string) string {
+			if !filepath.IsAbs(p) {
+				t.Fatalf("keyed %q, no absolute path", p)
+			}
+			return fold(p)
+		})
 		var ids []string
 		for _, p := range by["/r/wb"] {
 			ids = append(ids, p.SessionID)
 		}
-		if got := strings.Join(ids, ","); got != "s-a,s-b,s-c,s-d" || len(by) != 2 {
-			t.Fatalf("run %d: /r/wb's sessions %s (%d directories), want s-a,s-b,s-c,s-d (2)", i, got, len(by))
+		if got := strings.Join(ids, ","); got != "s-a,s-b,s-c,s-d" || len(by) != 3 || len(by[unplacedKey]) != 1 {
+			t.Fatalf("run %d: /r/wb's sessions %s, %d keys, unplaced %v; want s-a,s-b,s-c,s-d, 3 keys, s-f unplaced", i, got, len(by), by[unplacedKey])
 		}
 	}
 }
@@ -831,6 +839,14 @@ func TestUnreadWindow_missingDirectory(t *testing.T) {
 			t.Errorf("wv, missing, its record in another case: %+v (listed %v), want no session, unknown", w, ok)
 		}
 	})
+	t.Run("a session pinned to no directory", func(t *testing.T) {
+		root, _ := setup(t)
+		liveFixture(t, root, "lane-v", "s-v", "vol-worker") // WT_WINDOW=lane-v: no path
+		t.Chdir(root)
+		if w, ok := unreadLiveJSON(t, "notes.txt")["wv"]; !ok || len(w.Live) != 0 || !w.LiveUnknown {
+			t.Errorf("wv, missing, a live session placed nowhere: %+v (listed %v), want no session, unknown", w, ok)
+		}
+	})
 	t.Run("nobody credited", func(t *testing.T) {
 		root, wv := setup(t)
 		liveFixture(t, root, wv, "s-v", "vol-worker")
@@ -896,7 +912,9 @@ func TestUnreadWindow_gitDirEntryNamesNoSession(t *testing.T) {
 // worktree (listed by its modules dir), each with its session recorded
 // where git put it. Control: an unread worktree whose .git is there (its
 // index broken), with a session credited elsewhere, is known: nobody there.
-// Round 10: a broken .git symlink is no .git (git skips it).
+// Round 10: a broken .git symlink is no .git (git skips it). Round 11: a
+// live session pinned to a window id records no directory, so with one
+// live, a window no record names is unknown, its .git there or not.
 func TestUnreadWindow_noGitEntryIsUnknown(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake claude is a shell script")
@@ -957,6 +975,17 @@ func TestUnreadWindow_noGitEntryIsUnknown(t *testing.T) {
 		t.Chdir(root)
 		if w, ok := unreadLiveJSON(t, "notes.txt")["x"]; !ok || len(w.Live) != 0 || w.LiveUnknown {
 			t.Errorf("x, its .git there, a session elsewhere: %+v (listed %v), want no session, known", w, ok)
+		}
+	})
+	t.Run("its .git there, a session pinned to no directory", func(t *testing.T) {
+		root := repo(t)
+		x := filepath.Join(realDir(t, t.TempDir()), "x")
+		gitT(t, root, "worktree", "add", "-q", "-b", "x", x, "main")
+		writeT(t, filepath.Join(root, ".git", "worktrees", "x"), "index", "not an index\n")
+		liveFixture(t, root, "lane-x", "s-x", "x-worker") // WT_WINDOW=lane-x: no path
+		t.Chdir(root)
+		if w, ok := unreadLiveJSON(t, "notes.txt")["x"]; !ok || len(w.Live) != 0 || !w.LiveUnknown {
+			t.Errorf("x, its .git there, a live session placed nowhere: %+v (listed %v), want no session, unknown (round 11)", w, ok)
 		}
 	})
 	t.Run("a submodule's checkout, listed by its modules dir", func(t *testing.T) {
