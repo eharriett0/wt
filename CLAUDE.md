@@ -734,8 +734,10 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   read it a second time when a window is unread (their banners and
   `other_sessions` read it too). The JSON says `live_unknown` when the
   listing or the log could not be read (or `WT_PEERS=0`), and when wt can't
-  tell whose session works at the window's path (`NotOurs`, or a path two
-  windows share that none was read at, round 3): no `live` is then unknown,
+  tell whose session works at the window's path (`NotOurs`, or a directory
+  two windows of ours resolve to, by `realPath`: a shared path with no
+  `.git`, round 3, or a symlinked twin, round 4; a not-ours window doesn't
+  count, so an owner keeps its name): no `live` is then unknown,
   never "nobody there" (#258 review, as `sessions_unread`). Status's
   `UNREAD` line calls the note function itself, with the same `NotOurs`
   guard. Besides
@@ -747,8 +749,10 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   review). Pinned by
   `TestUnreadWindow_namesItsLiveSession` (a fake `claude`: every surface,
   this session never; no session in the window leaves the note unchanged;
-  a readable window runs no listing), `TestUnreadWindow_notOursNamesNoSession`
-  and `TestUnreadNoteWith`;
+  a readable window runs no listing), `TestUnreadWindow_notOursNamesNoSession`,
+  `TestUnreadWindow_sharedPathNamesNoSession`,
+  `TestUnreadWindow_sharedDirIsDecidedByDirectory` (round 4: a symlinked
+  twin, and an owner whose sibling is not ours) and `TestUnreadNoteWith`;
   (4) **`other_sessions`** (`coord.NameLive`:
   `status --json`, doctor, MCP; the `wt status` banner too, round 4)
   carries `name`/`status`, and `SharedCheckoutWarning` names a live latest

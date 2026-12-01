@@ -459,3 +459,117 @@ func TestUnreadWindow_sharedPathNamesNoSession(t *testing.T) {
 		}
 	}
 }
+
+// liveFixture puts a fake `claude` listing on PATH (one session, live) and
+// credits it to window by a presence record in root's coordination log.
+func liveFixture(t *testing.T, root, window, session, name string) {
+	t.Helper()
+	bin := t.TempDir()
+	b, _ := json.Marshal([]map[string]any{{"sessionId": session, "name": name, "status": "idle", "pid": 11, "cwd": filepath.Dir(window)}})
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\ncat <<'EOF'\n"+string(b)+"\nEOF\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	origTimeout := peers.Timeout
+	peers.Timeout = 30 * time.Second
+	t.Cleanup(func() { peers.Timeout = origTimeout })
+	if err := coord.Append(filepath.Join(os.Getenv("HOME"), ".wt", "coordination", filepath.Base(root)+".jsonl"),
+		coord.Record{ID: "p1", Kind: coord.KindPresence, Window: realPath(window), Session: session, Repo: "repo", TS: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// unreadLiveJSON is `wt check --json`'s unread windows, by window label.
+func unreadLiveJSON(t *testing.T, path string) map[string]UnreadWindow {
+	t.Helper()
+	peers.Reset()
+	js, _ := captureOutputForTest(t, func() { cmdCheck([]string{"--json", path}) })
+	var v struct {
+		UnreadWindows []UnreadWindow `json:"unread_windows"`
+	}
+	if err := json.Unmarshal([]byte(js), &v); err != nil {
+		t.Fatalf("check --json: %v\n%s", err, js)
+	}
+	out := map[string]UnreadWindow{}
+	for _, w := range v.UnreadWindows {
+		out[w.Window] = w
+	}
+	return out
+}
+
+// #258 round 4: whose session works at a directory is decided by the
+// directory, not its spelling, and only windows of ours count. wc's path is
+// a symlink to its sibling wb, both unread (their .git gone): one directory,
+// two windows, so neither is named. And a window that owns its path keeps
+// its session's name when git also lists a sibling there that is not ours.
+func TestUnreadWindow_sharedDirIsDecidedByDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake claude is a shell script")
+	}
+	hermeticGitT(t)
+	offlineGH(t)
+	for _, k := range []string{"WT_SKIP_COLLISION", "WT_SESSION", "CODEX_SESSION_ID", "WT_WINDOW", "CLAUDE_CODE_EXECPATH", "WT_PEERS"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-self")
+	repo := func(t *testing.T) (root, dirs string) {
+		t.Setenv("HOME", t.TempDir())
+		root, dirs = realDir(t, t.TempDir()), realDir(t, t.TempDir())
+		gitT(t, root, "init", "-q", "-b", "main")
+		gitT(t, root, "config", "user.email", "t@t.test")
+		gitT(t, root, "config", "user.name", "t")
+		writeT(t, root, "notes.txt", "1\n2\n3\n")
+		gitT(t, root, "add", "-A")
+		gitT(t, root, "commit", "-qm", "base")
+		for _, n := range []string{"x", "y"} {
+			gitT(t, root, "worktree", "add", "-q", "-b", n, filepath.Join(dirs, n), "main")
+		}
+		return root, dirs
+	}
+	t.Run("symlinked twin", func(t *testing.T) {
+		root, dirs := repo(t)
+		x, y := filepath.Join(dirs, "x"), filepath.Join(dirs, "y")
+		if err := os.Remove(filepath.Join(x, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(y); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(x, y); err != nil {
+			t.Fatal(err)
+		}
+		liveFixture(t, root, x, "s-x", "x-worker")
+		t.Chdir(root)
+		got := unreadLiveJSON(t, "notes.txt")
+		for _, n := range []string{"x", "y"} {
+			if w, ok := got[n]; !ok || len(w.Live) != 0 || !w.LiveUnknown {
+				t.Errorf("%s, one directory with its twin: %+v (listed %v), want no session, unknown", n, w, ok)
+			}
+		}
+		peers.Reset()
+		if out, errOut := captureOutputForTest(t, func() { cmdStatus(nil) }); strings.Contains(out+errOut, "x-worker") {
+			t.Errorf("wt status names x-worker for a directory two windows share:\n%s%s", out, errOut)
+		}
+	})
+	t.Run("owner keeps its name", func(t *testing.T) {
+		root, dirs := repo(t)
+		x, y := filepath.Join(dirs, "x"), filepath.Join(dirs, "y")
+		// git lists y at x's path too (its admin record points there), and
+		// x's .git leads to x: y is not ours there. x is unread (its index
+		// broken), and its session is named.
+		writeT(t, filepath.Join(root, ".git", "worktrees", "y"), "gitdir", filepath.Join(x, ".git")+"\n")
+		if err := os.RemoveAll(y); err != nil {
+			t.Fatal(err)
+		}
+		writeT(t, filepath.Join(root, ".git", "worktrees", "x"), "index", "not an index\n")
+		liveFixture(t, root, x, "s-x", "x-worker")
+		t.Chdir(root)
+		got := unreadLiveJSON(t, "notes.txt")
+		if w, ok := got["x"]; !ok || len(w.Live) != 1 || w.Live[0].Name != "x-worker" || w.LiveUnknown {
+			t.Errorf("x, the owner of its path: %+v (listed %v), want x-worker named", w, ok)
+		}
+		if w, ok := got["y"]; ok && len(w.Live) != 0 {
+			t.Errorf("y, not ours at x's path: %+v, want no session", w)
+		}
+	})
+}

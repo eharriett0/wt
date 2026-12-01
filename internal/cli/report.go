@@ -621,8 +621,9 @@ type UnreadWindow struct {
 	// Live: the live sessions working there (#258), the ones to ask.
 	// LiveUnknown: wt can't say who works there: the session listing or the
 	// coordination log could not be read (or WT_PEERS=0), or the window's
-	// path is another checkout's or shared by windows none was read at. No
-	// Live is then unknown, never "nobody there" (#258 review).
+	// path is another checkout's, or a directory another window of ours
+	// resolves to as well. No Live is then unknown, never "nobody there"
+	// (#258 review).
 	Live        []LiveSession `json:"live,omitempty"`
 	LiveUnknown bool          `json:"live_unknown,omitempty"`
 }

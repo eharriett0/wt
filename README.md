@@ -345,8 +345,9 @@ session is running on this machine:
   not be read (…)`. wt can't see that window's edits, so its session is the
   one that knows them. The JSON lists them as `live` (`session`, `name`,
   `status`) on the unread window, and says `live_unknown` when wt can't say
-  who works there (the session listing or the log could not be read, or the
-  window's path is another checkout's): unknown, not "nobody there". The listing is
+  who works there (the session listing or the log could not be read, the
+  window's path is another checkout's, or another window resolves to the
+  same directory): unknown, not "nobody there". The listing is
   read only when a window is
   unread, and the edit hooks name the session only when they show a
   collision (they read the listing for it anyway): a window can stay unread
