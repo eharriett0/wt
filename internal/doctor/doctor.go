@@ -130,14 +130,12 @@ type CoordHealth struct {
 }
 
 // OldLog is a checkout's coordination log from before #262: Open
-// announcements written from this checkout in the last day are still open
-// there, Holds of them with a hold.
+// announcements written from this checkout in the last day, not mirrored
+// to coord_issue, are still open there, Holds of them with a hold.
 type OldLog struct {
 	Path  string `json:"path"`
 	Open  int    `json:"open_announcements"`
 	Holds int    `json:"holds"`
-	// Mirror: coord_issue, where records mirrored from it are still read.
-	Mirror int `json:"mirror_issue,omitempty"`
 }
 
 // Preflight is the create-time viability of worktree_root + base branch.
@@ -809,18 +807,22 @@ func repoName(c *config.Config) string {
 // id: a pinned WT_WINDOW names one window in several repositories, and
 // another repository's live log read as ours (#262 review); by the window
 // id that path is stamped as (coord.WindowID: a trailing space trimmed,
-// round 2). Only the last day counts, so the notice ends on its own (a
-// hold older than that is stale by default anyway), and a clear in the
-// current log counts too: `wt all-clear` writes there, and finds an old
-// record mirrored to coord_issue (round 2). mirror is coord_issue: records
-// mirrored there are still read, and oldLogLine says so.
+// round 2). Only the last day counts, so the notice ends on its own a day
+// after they were written (a hold older than that is stale by default
+// anyway; no wt command can clear a record only that file holds). mirror
+// is coord_issue: a record mirrored there (Issue) is still read, and
+// cleared there, so it is not counted (round 3: counting it, then
+// merging the current log's clears, brought a cleared one back after
+// `wt prune-coord`). An old name that opens the current log is no old log
+// (round 3: on APFS myapp.jsonl IS MyApp.jsonl, and a live hold read as
+// lost).
 func oldLog(home, common, root string, mirror int, now time.Time) *OldLog {
 	if common == "" || filepath.Base(filepath.Clean(common)) == ".git" {
 		return nil
 	}
 	path := coord.LogPath(home, filepath.Base(root))
 	cur := coord.LogPath(home, coord.RepoName(common, root))
-	if path == cur {
+	if path == cur || sameFile(path, cur) {
 		return nil
 	}
 	// None for a missing file. Advisory, so a held lock costs a second, not
@@ -829,16 +831,12 @@ func oldLog(home, common, root string, mirror int, now time.Time) *OldLog {
 	if err != nil {
 		return nil
 	}
-	if now, err := coord.LoadForHook(cur); err == nil {
-		for _, r := range now {
-			if r.Kind == coord.KindAllClear {
-				recs = append(recs, r)
-			}
-		}
-	}
-	o := &OldLog{Path: path, Mirror: mirror}
+	o := &OldLog{Path: path}
 	for _, a := range coord.OpenFromWindow(recs, coord.WindowID("", root, "")) {
 		if t, err := time.Parse(time.RFC3339, a.TS); err != nil || now.Sub(t) > coord.SharedCheckoutWindow {
+			continue
+		}
+		if mirror > 0 && a.Issue == mirror {
 			continue
 		}
 		o.Open++
@@ -854,14 +852,18 @@ func oldLog(home, common, root string, mirror int, now time.Time) *OldLog {
 
 // oldLogLine is doctor's warning for o. Pure.
 func oldLogLine(o *OldLog) string {
-	lost := "are no longer read, and their holds no longer gate merge-pr. Re-announce what still matters with `wt announce`"
-	if o.Mirror > 0 {
-		lost = fmt.Sprintf("are no longer read from it, except those mirrored to issue #%d, which still are and still gate merge-pr. "+
-			"Re-announce only what still matters and was not mirrored", o.Mirror)
-	}
 	return fmt.Sprintf("old coord log %s is this checkout's own log from before #262 (this layout gave each worktree one): "+
-		"%d open announcement(s) written from here in the last day, %d with a hold, %s; this notice ends once they are cleared or a day old.",
-		o.Path, o.Open, o.Holds, lost)
+		"%d open announcement(s) written from here in the last day and not mirrored to the coordination issue, %d with a hold, "+
+		"are no longer read, and their holds no longer gate merge-pr. Re-announce what still matters with `wt announce`; "+
+		"this notice ends a day after they were written.", o.Path, o.Open, o.Holds)
+}
+
+// sameFile reports whether a and b both exist and are one file: on a
+// volume that folds case, two spellings of a log name open one file.
+func sameFile(a, b string) bool {
+	fa, ea := os.Stat(a)
+	fb, eb := os.Stat(b)
+	return ea == nil && eb == nil && os.SameFile(fa, fb)
 }
 
 func boolStr(b bool) string {

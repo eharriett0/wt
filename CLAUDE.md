@@ -856,7 +856,8 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `sep.git`, a submodule's `.git/modules/sub`, a `.git` symlinked elsewhere),
   or its parent's name when that leaves nothing; a hidden name keeps its
   own after its parent's (`proj/.bare` gives `proj-bare`; round 1: named by
-  the parent alone, `~/.dotfiles` and `~/.cfg` shared a log). Before, those layouts fell
+  the parent alone, `~/.dotfiles` and `~/.cfg` shared a log), except a
+  submodule's under `.git/modules/` (`.vim` stays `.vim`; round 3). Before, those layouts fell
   back to the WORKTREE's name: each worktree had its own log, so
   announcements, acks and holds never reached a sibling and `wt inbox` said
   clear (measured on v0.1.44). ⚠ Old per-worktree logs are NAMED, never read
@@ -867,12 +868,15 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `main.jsonl`. By path, never the window id (round 1: a pinned WT_WINDOW
   names one window in several repositories, and another repository's live
   log read as ours), as `coord.WindowID` stamps it (a trailing space
-  trimmed, round 2); the last day only, so the notice ends on its own, and
-  minus the clears in the CURRENT log (`all-clear` writes there, and finds
-  an old record mirrored to `coord_issue`, round 2). Read with
-  `LoadForHook` (a held lock costs 1s). A hold there no longer gates
-  merge-pr, unless it was mirrored to `coord_issue`: mirrored records are
-  still read, so the notice says so (`OldLog.Mirror`, round 2). Two
+  trimmed, round 2); the last day only, so the notice ends a day after
+  they were written (no wt command can clear a record only that file
+  holds); never a record mirrored to the current `coord_issue` (its
+  `Issue`): that one is still read and cleared there (round 3: counting
+  it and merging the current log's clears brought a cleared one back
+  after `wt prune-coord`). An old name that opens the current log
+  (`sameFile`: on APFS `myapp.jsonl` is `MyApp.jsonl`) is no old log
+  (round 3: a live hold read as lost). Read with `LoadForHook` (a held
+  lock costs 1s). A hold there no longer gates merge-pr. Two
   unrelated repositories with one name still share a log, as before; so do
   two projects whose git dirs share a name (`projA/bare.git`,
   `projB/bare.git`; accepted, round 2). Pinned by `TestRepoName`,
