@@ -839,6 +839,9 @@ func TestUnreadWindow_missingDirectory(t *testing.T) {
 			t.Errorf("wv, missing, its record in another case: %+v (listed %v), want no session, unknown", w, ok)
 		}
 	})
+	// gitEntryAt alone makes this window unknown; this pins that the pinned
+	// session is kept (round 9 dropped it). The rule itself, for a window
+	// whose .git is there: TestUnreadWindow_noGitEntryIsUnknown.
 	t.Run("a session pinned to no directory", func(t *testing.T) {
 		root, _ := setup(t)
 		liveFixture(t, root, "lane-v", "s-v", "vol-worker") // WT_WINDOW=lane-v: no path

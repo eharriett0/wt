@@ -706,8 +706,8 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   the real listing and log in another repository: a real collision named
   the session whose latest record is in that worktree, and a window with no
   recent live session stayed unnamed. Known cost: with another process
-  holding the log's lock, the per-turn hook waits for it twice (its own
-  coordination block, then the note), ~1s more. (2) **an
+  holding the log's lock, the per-turn hook waits for it twice (the
+  lookup, then its own coordination block), ~1s more. (2) **an
   announcement or hold** (`postedByLive`: inbox, the per-turn hook through
   `labelForContext`, merge-pr's hold gate and its stale-hold warning, the
   status banner), by the record's raw session id ("live as `api-worker`,

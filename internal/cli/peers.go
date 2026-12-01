@@ -258,7 +258,8 @@ func init() {
 // is where a session was STARTED, and sessions started in a parent folder
 // (5 of 6 on the owner's machine) are in no worktree. A session with no
 // recent record here is named on no collision. Keyed by realPath of the
-// window. Pure but for resolving symlinks.
+// window, or by the window id as given when it is no absolute path (a
+// pinned WT_WINDOW, #258 rounds 10-11). Pure but for resolving symlinks.
 func sessionsByWindow(recs []coord.Record, live map[string]peers.Peer, self map[string]bool, now time.Time) map[string][]peers.Peer {
 	type seen struct {
 		window string
