@@ -625,37 +625,46 @@ func foldsCaseAt(t *testing.T, dir string) bool {
 	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
-// #258 round 6: windowKey is the directory as listed on disk: symlinks
-// resolved, and on a volume that folds case, each existing component in its
-// listed case; a missing tail keeps its spelling; a case-sensitive volume
-// never folds.
+// #258 rounds 6-7: a window's key is its directory's identity: a symlink,
+// another case and another Unicode normalization of one directory are one
+// key wherever the filesystem opens them as that directory, and never
+// elsewhere; a missing tail keeps its spelling.
 func TestWindowKey(t *testing.T) {
 	base := realDir(t, t.TempDir())
 	abc := filepath.Join(base, "abc")
-	if err := os.MkdirAll(filepath.Join(abc, "inner"), 0o755); err != nil {
-		t.Fatal(err)
+	nfd := filepath.Join(base, "cafe\u0301") // "café", decomposed
+	for _, d := range []string{filepath.Join(abc, "inner"), nfd} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Symlink(abc, filepath.Join(base, "link")); err != nil {
 		t.Fatal(err)
 	}
+	same := func(a, b string) bool {
+		fa, ea := os.Stat(a)
+		fb, eb := os.Stat(b)
+		return ea == nil && eb == nil && os.SameFile(fa, fb)
+	}
 	key := newWindowKeyer()
-	if got := key(filepath.Join(base, "link", "inner")); got != filepath.Join(abc, "inner") {
-		t.Errorf("through a symlink: %q, want %q", got, filepath.Join(abc, "inner"))
+	for _, tc := range []struct{ name, a, b string }{
+		{"a symlink", filepath.Join(base, "link", "inner"), filepath.Join(abc, "inner")},
+		{"another case", filepath.Join(base, "ABC", "Inner"), filepath.Join(abc, "inner")},
+		{"another normalization", filepath.Join(base, "caf\u00e9"), nfd},
+	} {
+		if got, want := key(tc.a) == key(tc.b), same(tc.a, tc.b); got != want {
+			t.Errorf("%s: %q and %q one key: %v, want %v (one directory: %v)", tc.name, tc.a, tc.b, got, want, want)
+		}
 	}
-	if got := key(filepath.Join(abc, "gone", "x")); got != filepath.Join(abc, "gone", "x") {
-		t.Errorf("a missing tail: %q, want it kept", got)
+	if key(filepath.Join(abc, "gone", "x")) == key(filepath.Join(abc, "gone", "y")) || key(filepath.Join(abc, "gone")) == key(abc) {
+		t.Error("missing tails: distinct names share a key")
 	}
-	upper := filepath.Join(base, "ABC", "Inner")
-	want := upper // a case-sensitive volume: another name, kept
-	if foldsCaseAt(t, abc) {
-		want = filepath.Join(abc, "inner")
-	}
-	if got := key(upper); got != want {
-		t.Errorf("another case: %q, want %q", got, want)
+	if key(abc) == key(nfd) {
+		t.Error("two directories share a key")
 	}
 }
 
-// #258 round 6: on a volume that folds case, git lists a worktree in the
+// #258 rounds 6-7: on a volume that folds case, git lists a worktree in the
 // case it was added with while a session records the directory's on-disk
 // case. One window: its session is named. And two windows git lists at one
 // directory under two spellings, none read there, are one directory: neither
@@ -702,6 +711,29 @@ func TestUnreadWindow_caseSpellingsAreOneDirectory(t *testing.T) {
 		t.Chdir(root)
 		if w, ok := unreadLiveJSON(t, "notes.txt")["wb2"]; !ok || len(w.Live) != 1 || w.Live[0].Name != "wb2-worker" || w.LiveUnknown {
 			t.Errorf("wb2, listed in another case than its record: %+v (listed %v), want wb2-worker named", w, ok)
+		}
+	})
+	t.Run("decomposed on disk", func(t *testing.T) {
+		root, disk := setup(t)
+		nfd := filepath.Join(disk, "cafe\u0301") // as the disk spells it (HFS+, Finder)
+		if err := os.Mkdir(nfd, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		nfc := filepath.Join(disk, "caf\u00e9")
+		if a, errA := os.Stat(nfd); errA != nil {
+			t.Fatal(errA)
+		} else if b, errB := os.Stat(nfc); errB != nil || !os.SameFile(a, b) {
+			t.Skip("the filesystem doesn't open one normalization as the other")
+		}
+		listed := filepath.Join(nfc, "wb3") // as typed: git lists it precomposed
+		gitT(t, root, "worktree", "add", "-q", "-b", "wb3", listed, "main")
+		if err := os.Remove(filepath.Join(listed, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		liveFixture(t, root, filepath.Join(nfd, "wb3"), "s-b3", "wb3-worker")
+		t.Chdir(root)
+		if w, ok := unreadLiveJSON(t, "notes.txt")["wb3"]; !ok || len(w.Live) != 1 || w.Live[0].Name != "wb3-worker" || w.LiveUnknown {
+			t.Errorf("wb3, its record spelled decomposed: %+v (listed %v), want wb3-worker named", w, ok)
 		}
 	})
 	t.Run("case twin", func(t *testing.T) {

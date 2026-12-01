@@ -130,54 +130,44 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 	}
 }
 
-// newWindowKeyer returns windowKey with its own memo of directory listings:
-// p with its symlinks resolved (realPath), then each existing component
-// spelled as its parent directory lists it, when the listed spelling opens
-// the same file (#258 round 6: on a case-folding volume git keeps the case a
-// worktree was added with, while a session's record has the on-disk case,
-// so one window read as two). A missing component and the rest after it
-// keep their spelling, and a case-sensitive volume never folds: there the
-// other spelling is another file, or none (os.SameFile, as #201's
-// acceptFold). Shared prefixes are listed once.
+// newWindowKeyer returns the key a window and a session's record are
+// matched by: a directory's identity, not its spelling (#258 rounds 6-7).
+// The key is the file id (device and inode, fileID) of p's deepest existing
+// ancestor, symlinks followed, plus the missing tail as spelled. On APFS one
+// directory has many spellings: git lists a worktree as it was typed (its
+// case, precomposed), while a session's record carries git's toplevel, the
+// spelling on disk (another case, or a decomposed name on an HFS+ volume or
+// a Finder-made folder), so by spelling one window read as nobody there and
+// twins got past the shared-directory guard. Where no file id is available
+// the resolved path (realPath) is the key. One stat per path, memoized.
 func newWindowKeyer() func(p string) string {
-	listed := map[string][]string{}
-	names := func(dir string) []string {
-		ns, ok := listed[dir]
-		if !ok {
-			if es, err := os.ReadDir(dir); err == nil {
-				for _, e := range es {
-					ns = append(ns, e.Name())
-				}
-			}
-			listed[dir] = ns
-		}
-		return ns
-	}
+	memo := map[string]string{}
 	return func(p string) string {
-		r := realPath(p)
-		if !filepath.IsAbs(r) {
-			return r
+		if k, ok := memo[p]; ok {
+			return k
 		}
-		vol := filepath.VolumeName(r)
-		cur := vol + string(filepath.Separator)
-		parts := strings.Split(strings.TrimPrefix(r[len(vol):], string(filepath.Separator)), string(filepath.Separator))
-		for i, name := range parts {
-			if name == "" {
-				continue
+		k := windowKey(p)
+		memo[p] = k
+		return k
+	}
+}
+
+// windowKey is newWindowKeyer's key for p, unmemoized.
+func windowKey(p string) string {
+	q, tail := filepath.Clean(p), ""
+	for {
+		if fi, err := os.Stat(q); err == nil {
+			if id, ok := fileID(fi); ok {
+				return id + "\x00" + tail
 			}
-			next := filepath.Join(cur, name)
-			fi, err := os.Stat(next)
-			if err != nil {
-				return filepath.Join(append([]string{cur}, parts[i:]...)...)
-			}
-			if m := pickListed(name, names(cur)); m != name {
-				if fm, err := os.Stat(filepath.Join(cur, m)); err == nil && os.SameFile(fi, fm) {
-					next = filepath.Join(cur, m)
-				}
-			}
-			cur = next
+			return filepath.Join(realPath(q), tail)
 		}
-		return cur
+		parent := filepath.Dir(q)
+		if parent == q {
+			return filepath.Clean(p)
+		}
+		tail = filepath.Join(filepath.Base(q), tail)
+		q = parent
 	}
 }
 

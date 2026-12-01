@@ -745,15 +745,20 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   tell whose session works at the window's path (`NotOurs`, or a directory
   two windows of ours resolve to, by `windowKey`: a shared path with no
   `.git`, round 3, a symlinked twin, round 4, or a case twin, round 6; a
-  not-ours window doesn't count, so an owner keeps its name). ⚠ Windows and
-  records are matched by `newWindowKeyer` (round 6): symlinks resolved, then
-  each existing component in the case its directory lists it, when the two
-  spellings open one file (`os.SameFile`, as #201's `acceptFold`): on a
-  case-folding volume git keeps the case a worktree was added with while a
-  session's record has the on-disk case, and the window read as "nobody
-  there" (#250's collision notes missed it too). Listings are memoized per
-  lookup and read only when a lookup is asked: no `live` is then unknown,
-  never "nobody there" (#258 review, as `sessions_unread`). Status's
+  not-ours window doesn't count, so an owner keeps its name); no `live` is
+  then unknown, never "nobody there" (#258 review, as `sessions_unread`).
+  ⚠ **Windows and records are matched by the directory's identity, not its
+  spelling** (`windowKey`, memoized by `newWindowKeyer`; rounds 6-7): the
+  file id (`fileID`: device and inode) of the path's deepest existing
+  ancestor, symlinks followed, plus the missing tail as spelled; the resolved
+  path where no file id exists (non-unix). On APFS one directory has many
+  spellings: git lists a worktree as it was typed (its case, precomposed),
+  while a session's record carries git's toplevel, the spelling on disk
+  (another case, round 6; a decomposed name on an HFS+ volume or a
+  Finder-made folder, round 7), so by spelling the window read as nobody
+  there (#250's collision notes missed it too) and a twin got past the
+  shared-directory guard. One stat a path, and only when a lookup is
+  asked. Status's
   `UNREAD` line calls the note function itself, with the same `NotOurs`
   guard. Besides
   this session's ids, the listed session that is wt's PARENT process is never
