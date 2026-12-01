@@ -41,9 +41,12 @@ func worktreeSessionNotes(c *config.Config, ws []collide.Window) sessionNote {
 // window (#258), to show. A window of ws whose listed path is not this
 // repository's work tree gets none: its path may resolve to another
 // window's, whose sessions aren't its (#257 round 7). known is false when
-// the listing or the log could not be read (or WT_PEERS=0), or when two
-// windows of ours resolve to one directory: none found is then unknown,
-// never "nobody there" (#258 review).
+// the listing or the log could not be read (or WT_PEERS=0), when the path is
+// a not-ours window's, or when two windows of ours resolve to one
+// directory: none found is then unknown, never "nobody there" (#258
+// review). Windows and records are matched by windowKey, the directory as
+// it is listed on disk (round 6: a case-folding volume spells one directory
+// two ways).
 func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree string) (ps []peers.Peer, known bool) {
 	var once sync.Once
 	var by map[string][]peers.Peer
@@ -65,12 +68,9 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 	// 3: one session was named for both; round 4: keyed by the path's
 	// spelling, a symlinked twin got past). A not-ours window doesn't count:
 	// the path is its owner's (round 4: the owner lost its name).
+	key := newWindowKeyer()
+	var counted sync.Once
 	ours2 := map[string]int{}
-	for _, w := range ws {
-		if !w.NotOurs() {
-			ours2[realPath(w.Worktree)]++
-		}
-	}
 	return func(wt string) ([]peers.Peer, bool) {
 		switch {
 		case wt == "":
@@ -78,7 +78,14 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 		case notOurs[wt]: // another checkout's path: whose session is unknown (round 5)
 			return nil, false
 		}
-		if ours2[realPath(wt)] > 1 {
+		counted.Do(func() { // only when asked: it reads directories
+			for _, w := range ws {
+				if !w.NotOurs() {
+					ours2[key(w.Worktree)]++
+				}
+			}
+		})
+		if ours2[key(wt)] > 1 {
 			return nil, false
 		}
 		once.Do(func() {
@@ -113,9 +120,64 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 					mine[p.SessionID] = true
 				}
 			}
-			by = sessionsByWindow(recs, live, mine, now)
+			by = map[string][]peers.Peer{}
+			for w, ps := range sessionsByWindow(recs, live, mine, now) {
+				k := key(w) // the directory as listed, however each was spelled
+				by[k] = append(by[k], ps...)
+			}
 		})
-		return by[realPath(wt)], read
+		return by[key(wt)], read
+	}
+}
+
+// newWindowKeyer returns windowKey with its own memo of directory listings:
+// p with its symlinks resolved (realPath), then each existing component
+// spelled as its parent directory lists it, when the listed spelling opens
+// the same file (#258 round 6: on a case-folding volume git keeps the case a
+// worktree was added with, while a session's record has the on-disk case,
+// so one window read as two). A missing component and the rest after it
+// keep their spelling, and a case-sensitive volume never folds: there the
+// other spelling is another file, or none (os.SameFile, as #201's
+// acceptFold). Shared prefixes are listed once.
+func newWindowKeyer() func(p string) string {
+	listed := map[string][]string{}
+	names := func(dir string) []string {
+		ns, ok := listed[dir]
+		if !ok {
+			if es, err := os.ReadDir(dir); err == nil {
+				for _, e := range es {
+					ns = append(ns, e.Name())
+				}
+			}
+			listed[dir] = ns
+		}
+		return ns
+	}
+	return func(p string) string {
+		r := realPath(p)
+		if !filepath.IsAbs(r) {
+			return r
+		}
+		vol := filepath.VolumeName(r)
+		cur := vol + string(filepath.Separator)
+		parts := strings.Split(strings.TrimPrefix(r[len(vol):], string(filepath.Separator)), string(filepath.Separator))
+		for i, name := range parts {
+			if name == "" {
+				continue
+			}
+			next := filepath.Join(cur, name)
+			fi, err := os.Stat(next)
+			if err != nil {
+				return filepath.Join(append([]string{cur}, parts[i:]...)...)
+			}
+			if m := pickListed(name, names(cur)); m != name {
+				if fm, err := os.Stat(filepath.Join(cur, m)); err == nil && os.SameFile(fi, fm) {
+					next = filepath.Join(cur, m)
+				}
+			}
+			cur = next
+		}
+		return cur
 	}
 }
 

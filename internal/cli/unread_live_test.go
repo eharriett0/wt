@@ -611,3 +611,121 @@ func TestUnreadWindow_emptyListingIsKnown(t *testing.T) {
 		t.Errorf("x with an empty listing: %+v (listed %v), want unread, no session, known", w, ok)
 	}
 }
+
+// foldsCaseAt reports whether dir's filesystem opens a name under another
+// case (APFS's default), probed on dir itself.
+func foldsCaseAt(t *testing.T, dir string) bool {
+	t.Helper()
+	up := filepath.Join(filepath.Dir(dir), strings.ToUpper(filepath.Base(dir)))
+	if up == dir {
+		return false
+	}
+	a, errA := os.Stat(dir)
+	b, errB := os.Stat(up)
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
+// #258 round 6: windowKey is the directory as listed on disk: symlinks
+// resolved, and on a volume that folds case, each existing component in its
+// listed case; a missing tail keeps its spelling; a case-sensitive volume
+// never folds.
+func TestWindowKey(t *testing.T) {
+	base := realDir(t, t.TempDir())
+	abc := filepath.Join(base, "abc")
+	if err := os.MkdirAll(filepath.Join(abc, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(abc, filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	key := newWindowKeyer()
+	if got := key(filepath.Join(base, "link", "inner")); got != filepath.Join(abc, "inner") {
+		t.Errorf("through a symlink: %q, want %q", got, filepath.Join(abc, "inner"))
+	}
+	if got := key(filepath.Join(abc, "gone", "x")); got != filepath.Join(abc, "gone", "x") {
+		t.Errorf("a missing tail: %q, want it kept", got)
+	}
+	upper := filepath.Join(base, "ABC", "Inner")
+	want := upper // a case-sensitive volume: another name, kept
+	if foldsCaseAt(t, abc) {
+		want = filepath.Join(abc, "inner")
+	}
+	if got := key(upper); got != want {
+		t.Errorf("another case: %q, want %q", got, want)
+	}
+}
+
+// #258 round 6: on a volume that folds case, git lists a worktree in the
+// case it was added with while a session records the directory's on-disk
+// case. One window: its session is named. And two windows git lists at one
+// directory under two spellings, none read there, are one directory: neither
+// is named, both unknown.
+func TestUnreadWindow_caseSpellingsAreOneDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake claude is a shell script")
+	}
+	hermeticGitT(t)
+	offlineGH(t)
+	for _, k := range []string{"WT_SKIP_COLLISION", "WT_SESSION", "CODEX_SESSION_ID", "WT_WINDOW", "CLAUDE_CODE_EXECPATH", "WT_PEERS"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s-self")
+	setup := func(t *testing.T) (root, disk string) {
+		t.Setenv("HOME", t.TempDir())
+		root = realDir(t, t.TempDir())
+		disk = filepath.Join(realDir(t, t.TempDir()), "w")
+		if err := os.Mkdir(disk, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if !foldsCaseAt(t, disk) {
+			t.Skip("the filesystem doesn't fold case")
+		}
+		gitT(t, root, "init", "-q", "-b", "main")
+		gitT(t, root, "config", "user.email", "t@t.test")
+		gitT(t, root, "config", "user.name", "t")
+		writeT(t, root, "notes.txt", "1\n2\n3\n")
+		gitT(t, root, "add", "-A")
+		gitT(t, root, "commit", "-qm", "base")
+		return root, disk
+	}
+	t.Run("listed in another case", func(t *testing.T) {
+		root, disk := setup(t)
+		listed := filepath.Join(filepath.Dir(disk), "W", "wb2")
+		gitT(t, root, "worktree", "add", "-q", "-b", "wb2", listed, "main")
+		if !listedAs(t, root, listed) {
+			t.Fatal("precondition: git lists the worktree as it was spelled")
+		}
+		if err := os.Remove(filepath.Join(listed, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		liveFixture(t, root, filepath.Join(disk, "wb2"), "s-b2", "wb2-worker")
+		t.Chdir(root)
+		if w, ok := unreadLiveJSON(t, "notes.txt")["wb2"]; !ok || len(w.Live) != 1 || w.Live[0].Name != "wb2-worker" || w.LiveUnknown {
+			t.Errorf("wb2, listed in another case than its record: %+v (listed %v), want wb2-worker named", w, ok)
+		}
+	})
+	t.Run("case twin", func(t *testing.T) {
+		root, disk := setup(t)
+		x := filepath.Join(disk, "x")
+		for _, n := range []string{"x", "y"} {
+			gitT(t, root, "worktree", "add", "-q", "-b", n, filepath.Join(disk, n), "main")
+		}
+		// git lists y at x's directory, spelled in another case.
+		twin := filepath.Join(filepath.Dir(disk), "W", "x")
+		writeT(t, filepath.Join(root, ".git", "worktrees", "y"), "gitdir", filepath.Join(twin, ".git")+"\n")
+		if err := os.RemoveAll(filepath.Join(disk, "y")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(x, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		liveFixture(t, root, x, "s-x", "x-worker")
+		t.Chdir(root)
+		got := unreadLiveJSON(t, "notes.txt")
+		for _, n := range []string{"x", "y"} {
+			if w, ok := got[n]; !ok || len(w.Live) != 0 || !w.LiveUnknown {
+				t.Errorf("%s, one directory with its case twin: %+v (listed %v), want no session, unknown", n, w, ok)
+			}
+		}
+	})
+}

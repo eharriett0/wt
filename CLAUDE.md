@@ -743,9 +743,16 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `other_sessions` read it too). The JSON says `live_unknown` when the
   listing or the log could not be read (or `WT_PEERS=0`), and when wt can't
   tell whose session works at the window's path (`NotOurs`, or a directory
-  two windows of ours resolve to, by `realPath`: a shared path with no
-  `.git`, round 3, or a symlinked twin, round 4; a not-ours window doesn't
-  count, so an owner keeps its name): no `live` is then unknown,
+  two windows of ours resolve to, by `windowKey`: a shared path with no
+  `.git`, round 3, a symlinked twin, round 4, or a case twin, round 6; a
+  not-ours window doesn't count, so an owner keeps its name). ⚠ Windows and
+  records are matched by `newWindowKeyer` (round 6): symlinks resolved, then
+  each existing component in the case its directory lists it, when the two
+  spellings open one file (`os.SameFile`, as #201's `acceptFold`): on a
+  case-folding volume git keeps the case a worktree was added with while a
+  session's record has the on-disk case, and the window read as "nobody
+  there" (#250's collision notes missed it too). Listings are memoized per
+  lookup and read only when a lookup is asked: no `live` is then unknown,
   never "nobody there" (#258 review, as `sessions_unread`). Status's
   `UNREAD` line calls the note function itself, with the same `NotOurs`
   guard. Besides

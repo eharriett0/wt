@@ -325,8 +325,8 @@ hold. So where wt reports one, it names the session to talk to, when that
 session is running on this machine:
 
 - **A collision** (`wt check`, both edit hooks, the per-turn hook) names the
-  live sessions working in the other window: `notes.txt ← wb [active] (live:
-  \`api-worker\`, idle; coordinate with SendMessage)`. A session counts as
+  live sessions working in the other window: ``notes.txt ← wb [active] (live:
+  `api-worker`, idle; coordinate with SendMessage)``. A session counts as
   working in the window of its latest record from a wt command run there in
   the last day (announce, ack, all-clear, a block id), else of its latest
   presence mark. A presence mark comes from the per-turn hook and follows
@@ -341,8 +341,8 @@ session is running on this machine:
   repository is named on no collision.
 - **A window wt could not read** names the live sessions working there
   (`wt status`, `wt check`, MCP, the per-turn hook, pre-push and pre-commit):
-  `window wb (live: \`api-worker\`, idle; coordinate with SendMessage) could
-  not be read (…)`. wt can't see that window's edits, so its session is the
+  ``window wb (live: `api-worker`, idle; coordinate with SendMessage) could
+  not be read (…)``. wt can't see that window's edits, so its session is the
   one that knows them. The JSON lists them as `live` (`session`, `name`,
   `status`) on the unread window, and says `live_unknown` when wt can't say
   who works there (the session listing or the log could not be read, the
@@ -355,7 +355,7 @@ session is running on this machine:
   unread (up to about 2 seconds if `claude agents` hangs).
 - **An announcement or hold** (`inbox`, the per-turn hook, `merge-pr`'s hold
   gate, the status banner) names the live session that placed it, by its
-  session id: `(live as \`api-worker\`, idle: ask it with SendMessage)`. A
+  session id: ``(live as `api-worker`, idle: ask it with SendMessage)``. A
   hold whose session is live is never called orphaned: wt says to ask that
   session, not to `wt all-clear` it.
 - **`other_sessions`** (`status --json`, `doctor --json`, MCP `wt_status`)
