@@ -665,8 +665,7 @@ func TestWindowKey(t *testing.T) {
 }
 
 // #258 round 8: the sessions of one directory recorded under two spellings
-// are listed in session order whatever order the map gives them. Round 9:
-// a window id that is no path (a pinned WT_WINDOW) names no directory.
+// are listed in session order whatever order the map gives them.
 func TestByDirectory(t *testing.T) {
 	fold := func(p string) string { return strings.ToLower(p) }
 	for i := 0; i < 50; i++ {
@@ -675,7 +674,6 @@ func TestByDirectory(t *testing.T) {
 			"/r/WB": {{SessionID: "s-c"}},
 			"/r/Wb": {{SessionID: "s-a"}, {SessionID: "s-d"}},
 			"/r/wc": {{SessionID: "s-e"}},
-			"wb":    {{SessionID: "s-f"}},
 		}, fold)
 		var ids []string
 		for _, p := range by["/r/wb"] {
@@ -898,6 +896,7 @@ func TestUnreadWindow_gitDirEntryNamesNoSession(t *testing.T) {
 // worktree (listed by its modules dir), each with its session recorded
 // where git put it. Control: an unread worktree whose .git is there (its
 // index broken), with a session credited elsewhere, is known: nobody there.
+// Round 10: a broken .git symlink is no .git (git skips it).
 func TestUnreadWindow_noGitEntryIsUnknown(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake claude is a shell script")
@@ -931,6 +930,22 @@ func TestUnreadWindow_noGitEntryIsUnknown(t *testing.T) {
 		t.Chdir(root)
 		if w, ok := unreadLiveJSON(t, "notes.txt")["x"]; !ok || len(w.Live) != 0 || !w.LiveUnknown {
 			t.Errorf("x, nested with no .git: %+v (listed %v), want no session, unknown", w, ok)
+		}
+	})
+	t.Run("nested, its .git a broken symlink", func(t *testing.T) {
+		root := repo(t)
+		x := filepath.Join(root, ".claude", "worktrees", "x")
+		gitT(t, root, "worktree", "add", "-q", "-b", "x", x, "main")
+		if err := os.Remove(filepath.Join(x, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, "gone"), filepath.Join(x, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		liveFixture(t, root, root, "s-x", "x-worker") // git in x skips the link, resolves root
+		t.Chdir(root)
+		if w, ok := unreadLiveJSON(t, "notes.txt")["x"]; !ok || len(w.Live) != 0 || !w.LiveUnknown {
+			t.Errorf("x, nested, its .git a broken symlink: %+v (listed %v), want no session, unknown", w, ok)
 		}
 	})
 	t.Run("control: its .git there", func(t *testing.T) {

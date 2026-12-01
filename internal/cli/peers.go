@@ -140,27 +140,23 @@ func worktreeSessions(c *config.Config, ws []collide.Window) func(worktree strin
 	}
 }
 
-// gitEntryAt reports whether dir holds a .git (a file or a directory): only
-// then does git run there resolve dir itself, the path a session working
-// there records (#258 round 9). One lstat; git is never run.
+// gitEntryAt reports whether dir holds a .git (a file or a directory, a
+// symlink followed): only then does git run there resolve dir itself, the
+// path a session working there records (#258 round 9). A broken .git
+// symlink is none: git skips it and walks up, and Scan reads it as no
+// link (round 10). One stat; git is never run.
 func gitEntryAt(dir string) bool {
-	_, err := os.Lstat(filepath.Join(dir, ".git"))
+	_, err := os.Stat(filepath.Join(dir, ".git"))
 	return err == nil
 }
 
 // byDirectory merges sessionsByWindow's lists by key, the directory each
 // window names however its records spelled it, each list in session order
 // as sessionsByWindow's are (round 8: two spellings merged in map order,
-// so the names' order changed between runs). A window id that is no
-// absolute path (a pinned WT_WINDOW) names no directory and is left out
-// (round 9: keyed by identity, it matched one under wt's working
-// directory). Pure given key.
+// so the names' order changed between runs). Pure given key.
 func byDirectory(byWindow map[string][]peers.Peer, key func(p string) string) map[string][]peers.Peer {
 	by := map[string][]peers.Peer{}
 	for w, ps := range byWindow {
-		if !filepath.IsAbs(w) {
-			continue
-		}
 		k := key(w)
 		by[k] = append(by[k], ps...)
 	}
@@ -284,6 +280,12 @@ func sessionsByWindow(recs []coord.Record, live map[string]peers.Peer, self map[
 	sort.Strings(ids)
 	by := map[string][]peers.Peer{}
 	for _, id := range ids {
+		// A window id that is no absolute path (a pinned WT_WINDOW) names no
+		// directory: resolved, it named one under wt's working directory, so
+		// the answer depended on where wt ran (#258 rounds 9-10).
+		if !filepath.IsAbs(worked[id].window) {
+			continue
+		}
 		w := realPath(worked[id].window)
 		by[w] = append(by[w], live[id])
 	}
