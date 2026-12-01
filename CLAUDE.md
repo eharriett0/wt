@@ -749,14 +749,16 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   with no `.git`, round 3, a symlinked twin, round 4, or a case twin, round
   6; a not-ours window doesn't count, so an owner keeps its name; or no
   record names the window, its path holds no `.git` (`gitEntryAt`, one
-  lstat) and some session is credited elsewhere: git run there doesn't
+  stat; a broken `.git` symlink is none, round 10) and some session is
+  credited elsewhere: git run there doesn't
   resolve that path, so its session recorded another: a missing directory,
   round 8, its record in git's toplevel case; a nested worktree that lost
   its link, git resolving the checkout around it, round 9; a submodule's
   checkout listed by its modules dir, round 9); no `live` is then unknown,
   never "nobody there" (#258 review, as `sessions_unread`). A record whose
   window is no absolute path (a pinned `WT_WINDOW`) names no directory
-  (`byDirectory`, round 9).
+  (`sessionsByWindow`, rounds 9-10: resolved, a symlink of that name in
+  wt's working directory made it one).
   ⚠ **Windows and records are matched by the directory's identity, not its
   spelling** (`windowKey`, memoized by `newWindowKeyer`; rounds 6-7): the
   file id (`fileID`: device and inode) of the path's deepest existing
@@ -785,8 +787,9 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `TestUnreadWindow_sharedDirIsDecidedByDirectory` (round 4: a symlinked
   twin, and an owner whose sibling is not ours),
   `TestUnreadWindow_missingDirectory`, `TestUnreadWindow_gitDirEntryNamesNoSession`,
-  `TestByDirectory` (round 8), `TestUnreadWindow_noGitEntryIsUnknown` (round
-  9) and `TestUnreadNoteWith`;
+  `TestByDirectory` (round 8), `TestUnreadWindow_noGitEntryIsUnknown` (rounds
+  9-10), `TestSessionsByWindow_relativeWindowNamesNoDirectory` and
+  `TestUnreadNoteWith`;
   (4) **`other_sessions`** (`coord.NameLive`:
   `status --json`, doctor, MCP; the `wt status` banner too, round 4)
   carries `name`/`status`, and `SharedCheckoutWarning` names a live latest
