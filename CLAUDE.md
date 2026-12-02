@@ -889,8 +889,10 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   two projects whose git dirs share a name (`projA/bare.git`,
   `projB/bare.git`; accepted, round 2). Pinned by `TestRepoName`,
   `TestOpenFromWindow`, `TestOldLog` and `TestCoordLog_oneLogPerRepository`
-  (normal, bare, separate git dir, submodule: an announcement reaches the
-  sibling's inbox, and doctor names the old log).
+  (normal, bare, separate git dir, submodule, a hidden submodule `.vim` in
+  a linked superproject worktree too: an announcement reaches the
+  sibling's inbox, and doctor names the old log; a mirror gh reads back
+  is not counted).
 - **Every write to a coordination log or block ledger holds its flock (#229).**
   `wt prune-coord` (`withLockedLog`) reads, truncates and rewrites the file
   under an exclusive flock, and `coord.Append` used to write with a bare

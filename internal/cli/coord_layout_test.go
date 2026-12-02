@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,6 +81,21 @@ func TestCoordLog_oneLogPerRepository(t *testing.T) {
 			gitT(t, sub, "worktree", "add", "-q", "-b", "swb", swb)
 			return sub, swb
 		}, "sub", "swb"},
+		{"hidden submodule, in a linked superproject worktree too", func(t *testing.T, base string) (string, string) {
+			subSrc, super := filepath.Join(base, "vimsrc"), filepath.Join(base, "super")
+			gitT(t, base, "init", "-q", "-b", "main", subSrc)
+			commit(t, subSrc)
+			gitT(t, base, "init", "-q", "-b", "main", super)
+			gitT(t, super, "config", "user.email", "t@t.test")
+			gitT(t, super, "config", "user.name", "t")
+			gitT(t, super, "commit", "-q", "--allow-empty", "-m", "super")
+			gitT(t, super, "-c", "protocol.file.allow=always", "submodule", "add", "-q", subSrc, ".vim")
+			gitT(t, super, "commit", "-qm", "add .vim")
+			lane := filepath.Join(base, "lane")
+			gitT(t, super, "worktree", "add", "-q", "-b", "lane", lane, "main")
+			gitT(t, lane, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+			return filepath.Join(super, ".vim"), filepath.Join(lane, ".vim")
+		}, "modules-vim", ".vim"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -140,6 +156,23 @@ func TestCoordLog_oneLogPerRepository(t *testing.T) {
 			t.Setenv("WT_COORD_ISSUE", "7")
 			if out, errOut := captureOutputForTest(t, func() { cmdDoctor(nil) }); !strings.Contains(out+errOut, "2 open announcement(s) written from here in the last day and not read back from the coordination issue, 2 with a hold") {
 				t.Errorf("wt doctor in %s with coord_issue 7 and the issue unreadable doesn't count the stamped hold:\n%s%s", b, out, errOut)
+			}
+			// Once gh reads old2 back from issue 7, it is still read: not counted
+			// (round 4), so doctor must pass coord_issue on.
+			body, err := json.Marshal(map[string]any{"comments": []map[string]string{{"body": "mirrored\n\n" + coord.MirrorJSONBlock(coord.Record{ID: "old2",
+				Kind: coord.KindAnnounce, Window: b, Session: "s-b", Repo: tc.oldName, TS: time.Now().UTC().Format(time.RFC3339), Hold: []string{"merge"}, Issue: 7})}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mbin := t.TempDir()
+			writeT(t, mbin, "comments.json", string(body))
+			script := fmt.Sprintf("#!/bin/sh\ncase \"$1\" in\nauth) exit 0 ;;\nissue) [ \"$2\" = view ] && cat %q && exit 0 ;;\nesac\nexit 1\n", filepath.Join(mbin, "comments.json"))
+			if err := os.WriteFile(filepath.Join(mbin, "gh"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", mbin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if out, errOut := captureOutputForTest(t, func() { cmdDoctor(nil) }); !strings.Contains(out+errOut, "1 open announcement(s) written from here in the last day and not read back from the coordination issue, 1 with a hold") {
+				t.Errorf("wt doctor in %s with old2 read back from issue 7 still counts it:\n%s%s", b, out, errOut)
 			}
 		})
 	}

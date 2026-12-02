@@ -861,7 +861,7 @@ func oldLog(home, common, root string, mirror int, now time.Time) *OldLog {
 
 // oldLogLine is doctor's warning for o. Pure.
 func oldLogLine(o *OldLog) string {
-	return fmt.Sprintf("old coord log %s is this checkout's own log from before #262 (this layout gave each worktree one): "+
+	return fmt.Sprintf("old coord log %s (this checkout's log name before #262; other checkouts may share it): "+
 		"%d open announcement(s) written from here in the last day and not read back from the coordination issue, %d with a hold, "+
 		"are no longer read, and their holds no longer gate merge-pr. Re-announce what still matters with `wt announce`; "+
 		"this notice ends a day after they were written.", o.Path, o.Open, o.Holds)
