@@ -847,6 +847,52 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   turn with only its own records) and
   `internal/peers`' tests (every failure is unknown; the timeout; the
   execpath fallback).
+- **One coordination log per repository, named from the shared git dir
+  (#262).** `coord.RepoName(common, root)` is the ONE name (`mainRepoName`,
+  doctor's `repoName`, `coordLogExists`; the record's `repo` field and the
+  block ledger's repo filter follow): `<main>/.git` gives the main
+  checkout's directory (unchanged, so no log moved); otherwise the git dir's
+  name with `.git` trimmed (a bare `repo.git`, a `--separate-git-dir`
+  `sep.git`, a submodule's `.git/modules/sub`, a `.git` symlinked elsewhere),
+  or its parent's name when that leaves nothing; a hidden name keeps its
+  own after its parent's (`proj/.bare` gives `proj-bare`; round 1: named by
+  the parent alone, `~/.dotfiles` and `~/.cfg` shared a log), a hidden
+  submodule's too (`.git/modules/.vim` and a linked superproject
+  worktree's `.git/worktrees/<id>/modules/.vim` both give `modules-vim`,
+  one log; its old `.vim` log is named by doctor). ⚠ No path test for
+  "is a submodule's": rounds 3-4 tried `/.git/modules/` (missed linked
+  worktrees) and `/modules/` (round 5: `infra/modules/projA/.bare` and
+  `projB/.bare` shared one log). Before, those layouts fell
+  back to the WORKTREE's name: each worktree had its own log, so
+  announcements, acks and holds never reached a sibling and `wt inbox` said
+  clear (measured on v0.1.44). ⚠ Old per-worktree logs are NAMED, never read
+  (owner pane): doctor's `oldLog` reports this checkout's old log when it
+  still holds open announcements written from this checkout's PATH in the
+  last day (`coord.OpenFromWindow`), in text and JSON `old_log`. Importing
+  could read another repository's log: a worktree named `main` wrote
+  `main.jsonl`. By path, never the window id (round 1: a pinned WT_WINDOW
+  names one window in several repositories, and another repository's live
+  log read as ours), as `coord.WindowID` stamps it (a trailing space
+  trimmed, round 2); the last day only, so the notice ends a day after
+  they were written (no wt command can clear a record only that file
+  holds); never a record the current `coord_issue`'s mirror holds
+  (`mirroredIDs`, read once and only for a record stamped for it): that
+  one is still read and cleared there (round 3: counting it and merging
+  the current log's clears brought a cleared one back after `wt
+  prune-coord`). The `Issue` stamp alone proves nothing (round 4: it is
+  set before the post, which can fail, and without gh the mirror is not
+  read): an unreadable mirror counts every record. An old name that opens the current log
+  (`sameFile`: on APFS `myapp.jsonl` is `MyApp.jsonl`) is no old log
+  (round 3: a live hold read as lost). Read with `LoadForHook` (a held
+  lock costs 1s). A hold there no longer gates merge-pr. Two
+  unrelated repositories with one name still share a log, as before; so do
+  two projects whose git dirs share a name (`projA/bare.git`,
+  `projB/bare.git`; accepted, round 2). Pinned by `TestRepoName`,
+  `TestOpenFromWindow`, `TestOldLog` and `TestCoordLog_oneLogPerRepository`
+  (normal, bare, separate git dir, submodule, a hidden submodule `.vim` in
+  a linked superproject worktree too: an announcement reaches the
+  sibling's inbox, and doctor names the old log; a mirror gh reads back
+  is not counted).
 - **Every write to a coordination log or block ledger holds its flock (#229).**
   `wt prune-coord` (`withLockedLog`) reads, truncates and rewrites the file
   under an exclusive flock, and `coord.Append` used to write with a bare

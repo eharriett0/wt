@@ -545,15 +545,6 @@ func TestHookPlan(t *testing.T) {
 	}
 }
 
-func TestRepoNameFrom(t *testing.T) {
-	if got := repoNameFrom("/Users/e/engineering/me/.git", "/Users/e/engineering/me-worktrees/feat-1"); got != "me" {
-		t.Errorf("linked worktree must name the MAIN repo, got %q", got)
-	}
-	if got := repoNameFrom("/srv/repos/me.git", "/srv/checkouts/me-co"); got != "me-co" {
-		t.Errorf("non-.git common dir falls back to the toplevel, got %q", got)
-	}
-}
-
 // `wt inbox --json` keeps its array-of-records shape and adds same_checkout, the
 // one thing a consumer can't derive (the window id equals its own).
 func TestInboxEntryJSON(t *testing.T) {

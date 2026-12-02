@@ -336,7 +336,7 @@ func hookOverlapMessage(c *config.Config) (string, bool) {
 // coordLogExists reports whether this repo has a coordination log yet — the
 // cheap gate that lets the per-turn hook stay near-free in a single-worktree repo
 // while still delivering another same-checkout session's signals (#163). It
-// resolves the SAME path coordCtx does (repoNameFrom).
+// resolves the SAME path coordCtx does (coord.RepoName).
 func coordLogExists() bool {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
@@ -344,10 +344,10 @@ func coordLogExists() bool {
 	}
 	common, _ := gitx.CommonDir()
 	root := ""
-	if common == "" || filepath.Base(common) != ".git" {
-		root, _ = gitx.RepoRoot() // unusual layout: the name falls back to the toplevel
+	if common == "" {
+		root, _ = gitx.RepoRoot() // no git dir: the name falls back to the toplevel
 	}
-	_, err = os.Stat(coord.LogPath(home, repoNameFrom(common, root)))
+	_, err = os.Stat(coord.LogPath(home, coord.RepoName(common, root)))
 	return err == nil
 }
 

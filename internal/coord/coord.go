@@ -444,6 +444,40 @@ func ShortToken(s string) string {
 	return s
 }
 
+// RepoName names a repository's coordination log, the same from each of its
+// worktrees (#262): they all resolve one shared git dir, common. Its own
+// name with a trailing ".git" trimmed (a bare "repo.git", a
+// --separate-git-dir "sep.git", a submodule's ".git/modules/sub"); when
+// that leaves nothing, the name of the directory holding it, so
+// "<main>/.git" gives the main checkout's directory name (unchanged: no
+// such log moves). A hidden name keeps its own after its directory's
+// ("proj/.bare" gives "proj-bare"): named by the directory alone, two
+// hidden git dirs in one directory (~/.dotfiles, ~/.cfg) shared a log
+// (#262 review). A hidden submodule's too: ".git/modules/.vim" and a
+// linked superproject worktree's ".git/worktrees/<id>/modules/.vim" both
+// give "modules-vim", so they still share a log (its old ".vim" log is
+// named by doctor). Telling a submodule's git dir by its path matched
+// "infra/modules/projA/.bare" too, and unrelated repositories shared one
+// log (rounds 3-5). Before #262 those layouts fell
+// back to root's name, so each worktree had its own log and announcements
+// and holds never reached its siblings. root's name when there is no git
+// dir. Pure.
+func RepoName(common, root string) string {
+	if common == "" {
+		return filepath.Base(root)
+	}
+	common = filepath.Clean(common)
+	parent := filepath.Base(filepath.Dir(common))
+	n := strings.TrimSuffix(strings.TrimSpace(filepath.Base(common)), ".git") // "repo.git " too (slug trims the space later)
+	switch rest := strings.TrimLeft(n, "."); {
+	case rest == "":
+		return parent
+	case rest != n:
+		return parent + "-" + rest
+	}
+	return n
+}
+
 // LogPath returns the coordination log path for repo under home's ~/.wt.
 func LogPath(home, repo string) string {
 	return filepath.Join(home, ".wt", "coordination", slug(repo)+".jsonl")
@@ -1265,6 +1299,20 @@ func OwnOpenAnnouncements(recs []Record, self Self) []Record {
 	var out []Record
 	for _, a := range announcements(recs) {
 		if self.Owns(a) && !cl[a.ID] {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// OpenFromWindow returns the open (not all-cleared) announcements, holds
+// among them, written from window by any session (#262: what a checkout's
+// old per-worktree log still holds). Pure.
+func OpenFromWindow(recs []Record, window string) []Record {
+	cl := cleared(recs)
+	var out []Record
+	for _, a := range announcements(recs) {
+		if a.Window == window && !cl[a.ID] {
 			out = append(out, a)
 		}
 	}

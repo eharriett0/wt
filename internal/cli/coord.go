@@ -40,18 +40,11 @@ func coordCtx(c *config.Config) (logPath string, self coord.Self) {
 	return coord.LogPath(home, mainRepoName(c)), self
 }
 
+// mainRepoName names this repository's shared coordination log, the same
+// from every worktree (coord.RepoName, #262).
 func mainRepoName(c *config.Config) string {
 	common, _ := gitx.CommonDir()
-	return repoNameFrom(common, c.Root)
-}
-
-// repoNameFrom names the repo's shared coordination log: the MAIN worktree's dir
-// when the common dir is "<main>/.git", else root's basename. Pure.
-func repoNameFrom(common, root string) string {
-	if common != "" && filepath.Base(common) == ".git" {
-		return filepath.Base(filepath.Dir(common))
-	}
-	return filepath.Base(root)
+	return coord.RepoName(common, c.Root)
 }
 
 // postedBy renders who posted r, for humans: the other window's id — or, when r

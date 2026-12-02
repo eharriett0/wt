@@ -123,6 +123,19 @@ type CoordHealth struct {
 	Session       string                  `json:"session"`                  // token, or coord.SessionNone
 	SessionSource string                  `json:"session_source,omitempty"` // env var it came from; "" = none set
 	OtherSessions []coord.SessionActivity `json:"other_sessions,omitempty"`
+
+	// OldLog: this checkout's log from before #262 still holds open
+	// announcements written from here, which nothing reads now (oldLog).
+	OldLog *OldLog `json:"old_log,omitempty"`
+}
+
+// OldLog is a checkout's coordination log from before #262: Open
+// announcements written from this checkout in the last day, not found in
+// coord_issue's mirror, are still open there, Holds of them with a hold.
+type OldLog struct {
+	Path  string `json:"path"`
+	Open  int    `json:"open_announcements"`
+	Holds int    `json:"holds"`
 }
 
 // Preflight is the create-time viability of worktree_root + base branch.
@@ -438,6 +451,9 @@ func coordHealth(c *config.Config) *CoordHealth {
 	self := coord.CurrentSelf(os.Getenv, c.Root, branch)
 	h.Window, h.Session = self.Window, self.Session
 	_, h.SessionSource = coord.SessionToken(os.Getenv)
+	if common, err := gitx.CommonDir(); err == nil && home != "" {
+		h.OldLog = oldLog(home, common, c.Root, c.CoordIssue, time.Now()) // #262
+	}
 	// Block reservations live in per-file ledgers (independent of THIS repo's coord
 	// log), so count them regardless of whether the per-repo log exists yet — else a
 	// block-only repo reports 0 while `wt holds` shows the reservation (#152).
@@ -590,6 +606,9 @@ func render(rep *Report) {
 		self := coord.Self{Window: h.Window, Session: h.Session}
 		if msg := coord.SharedCheckoutWarning(h.OtherSessions, self, time.Now()); msg != "" {
 			ui.Warn("%s", msg)
+		}
+		if h.OldLog != nil {
+			ui.Warn("%s", oldLogLine(h.OldLog))
 		}
 	}
 
@@ -769,13 +788,110 @@ func refExists(dir, ref string) bool {
 	return err == nil
 }
 
-// repoName is the MAIN worktree's dir name (stable across linked worktrees) —
-// the same anchor coordCtx uses for the shared coordination log.
+// repoName names the shared coordination log the way coordCtx does
+// (coord.RepoName, #262).
 func repoName(c *config.Config) string {
-	if common, err := gitx.CommonDir(); err == nil && filepath.Base(common) == ".git" {
-		return filepath.Base(filepath.Dir(common))
+	common, _ := gitx.CommonDir()
+	return coord.RepoName(common, c.Root)
+}
+
+// oldLog is this checkout's coordination log from before #262, when it
+// still holds announcements written from this checkout in the last day
+// and still open: a repository whose shared git dir is not "<main>/.git"
+// (bare, --separate-git-dir, a submodule, a .git symlinked elsewhere)
+// named its log after the worktree, and nothing reads that one now. nil
+// when the name never changed, the file is gone or unreadable, or nothing
+// recent and open there was written from here. Nothing is imported: that
+// name may be another repository's log (a worktree named main wrote
+// main.jsonl). Records are matched by this checkout's path, never a window
+// id: a pinned WT_WINDOW names one window in several repositories, and
+// another repository's live log read as ours (#262 review); by the window
+// id that path is stamped as (coord.WindowID: a trailing space trimmed,
+// round 2). Only the last day counts, so the notice ends on its own a day
+// after they were written (a hold older than that is stale by default
+// anyway; no wt command can clear a record only that file holds). mirror
+// is coord_issue: a record found in its mirror (mirroredIDs) is still read,
+// and cleared there, so it is not counted; one only stamped for it is
+// (round 4: the stamp is set before the post, which can fail, and the
+// mirror can't be read without gh) (round 3: counting it, then
+// merging the current log's clears, brought a cleared one back after
+// `wt prune-coord`). An old name that opens the current log is no old log
+// (round 3: on APFS myapp.jsonl IS MyApp.jsonl, and a live hold read as
+// lost).
+func oldLog(home, common, root string, mirror int, now time.Time) *OldLog {
+	if common == "" || filepath.Base(filepath.Clean(common)) == ".git" {
+		return nil
 	}
-	return filepath.Base(c.Root)
+	path := coord.LogPath(home, filepath.Base(root))
+	cur := coord.LogPath(home, coord.RepoName(common, root))
+	if path == cur || sameFile(path, cur) {
+		return nil
+	}
+	// None for a missing file. Advisory, so a held lock costs a second, not
+	// Load's 5.
+	recs, err := coord.LoadForHook(path)
+	if err != nil {
+		return nil
+	}
+	o := &OldLog{Path: path}
+	var mirrored map[string]bool // read once, only for a record stamped for it
+	asked := false
+	for _, a := range coord.OpenFromWindow(recs, coord.WindowID("", root, "")) {
+		if t, err := time.Parse(time.RFC3339, a.TS); err != nil || now.Sub(t) > coord.SharedCheckoutWindow {
+			continue
+		}
+		if mirror > 0 && a.Issue == mirror {
+			if !asked {
+				mirrored, asked = mirroredIDs(mirror), true
+			}
+			if mirrored[a.ID] {
+				continue
+			}
+		}
+		o.Open++
+		if len(a.Hold) > 0 {
+			o.Holds++
+		}
+	}
+	if o.Open == 0 {
+		return nil
+	}
+	return o
+}
+
+// oldLogLine is doctor's warning for o. Pure.
+func oldLogLine(o *OldLog) string {
+	return fmt.Sprintf("old coord log %s (this checkout's log name before #262; other checkouts may share it): "+
+		"%d open announcement(s) written from here in the last day and not read back from the coordination issue, %d with a hold, "+
+		"are no longer read, and their holds no longer gate merge-pr. Re-announce what still matters with `wt announce`; "+
+		"this notice ends a day after they were written.", o.Path, o.Open, o.Holds)
+}
+
+// mirroredIDs is the ids of the records mirrored to issue, as `wt inbox`
+// reads them back (remoteRecords); nil when they can't be read here (no gh,
+// not signed in, a failed read): then nothing counts as mirrored. A var, so
+// a test can say what the issue holds.
+var mirroredIDs = func(issue int) map[string]bool {
+	if !ghx.Present() || !ghx.Authed() {
+		return nil
+	}
+	bodies, err := ghx.IssueComments(fmt.Sprintf("%d", issue))
+	if err != nil {
+		return nil
+	}
+	ids := map[string]bool{}
+	for _, r := range coord.ParseMirroredRecords(bodies) {
+		ids[r.ID] = true
+	}
+	return ids
+}
+
+// sameFile reports whether a and b both exist and are one file: on a
+// volume that folds case, two spellings of a log name open one file.
+func sameFile(a, b string) bool {
+	fa, ea := os.Stat(a)
+	fb, eb := os.Stat(b)
+	return ea == nil && eb == nil && os.SameFile(fa, fb)
 }
 
 func boolStr(b bool) string {
