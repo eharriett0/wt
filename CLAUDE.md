@@ -188,15 +188,15 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   onto a SIBLING's old path is listed there as the sibling. From inside it
   (that path exactly as git gives it), that linked window is named with
   none of its edits compared, its note saying how to repair it
-  (`moveAdvice`: if it was moved, `git -C <main> worktree repair <its
-  new path> <this path>`, after which each window reads as itself and the
-  overlap grades, and `git worktree prune` first removes this checkout's
-  record; never a removal, since it may have been deleted; owner decision
-  on #261: wt keeps telling windows apart by path). Only for a move: when
-  this checkout's own admin record names a path that still holds a
-  checkout (`!noCheckoutAt`), it may be a copy, and no command is given
-  (review: repaired as advised, the sibling's record moved to the copy,
-  the sibling left the listing and a real overlap read clear). No entry is taken for this checkout:
+  (`repairAdvice`: `git -C <main> worktree repair <each moved worktree's
+  new path>`, and not `git worktree prune` first; owner decision on #261:
+  wt keeps telling windows apart by path). ⚠ It names NO path: every
+  one- or two-path command the #261 reviews tried went wrong somewhere (a
+  copy of a healthy or locked sibling: the sibling's record moved to the
+  copy and a real overlap read clear; a chain of moves: git re-pointed a
+  third checkout at a stale record; after git's own repair inside, the
+  named window could be the moved one; a main checkout has no record).
+  No entry is taken for this checkout:
   windows are told apart by path, and two at one path read this
   checkout's ranges at the sibling's commit (round 7, a false HIGH; on
   v0.1.43 the sibling was taken for this window, a silent clear). Never
@@ -207,11 +207,10 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   there (`sharedPaths`, `gitx.HeadAt`: its branch, or a detached HEAD's
   commit for a window on no branch; asked of git, since a symlinked HEAD
   or a reftable stub says nothing read from the file, round 9); any other
-  there is named with none of its edits compared (its note,
-  `sharedAdvice`: `git -C <main> worktree repair <each moved worktree's new
-  path>`, naming no path: git 2.39's repair inside also rewrites this
-  checkout's .git to whichever admin dir it reached last, so the window
-  named can be the moved one; #261 review), and claims there go by
+  there is named with none of its edits compared (its note: the same
+  `repairAdvice`; git 2.39's repair inside also rewrites this checkout's
+  .git to whichever admin dir it reached last, by directory order, so the
+  window named can be either; #261 review), and claims there go by
   branch (round 8: keyed by path, the main checkout was graded at the
   other's commit, and after a repair the moved worktree was hidden from
   every window; round 9: a branch window at a detached owner's commit was
@@ -265,8 +264,10 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   Pinned by `TestUnreadWindow_namedEverywhere` (every surface, with a healthy
   control), `TestScan_worktreeStates`, `TestWorktreeList_PrunableLockedVerbatim`,
   `TestTouchedFiles_UnreadIsAnError` and, for #261's advice,
-  `TestScan_movedOntoSiblingsOldPath_repairAdvice` (the advised command's
-  arguments make the overlap grade; a copy gets none) and `TestRepairAdvice`.
+  `TestScan_movedOntoSiblingsOldPath_repairAdvice` (the advice followed
+  makes the overlap grade: one move, after git's own repair inside, a
+  chain of three; a copy keeps the real sibling's collision) and
+  `TestRepairAdvice`.
 - **A window's ranges are its OWN edits, in BASE line numbers (#29/#142/#184).**
   Diffed straight from base, a branch BEHIND base reads every line base inserted
   or modified after it forked as its own edit (it still holds the old text), so
