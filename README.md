@@ -160,7 +160,11 @@ this one), and a main checkout git lists by the directory holding its
 `.git` while the checkout is elsewhere (a symlinked `.git`), are read the
 same way: named, their commits compared, never the other checkout's files
 (one git lists at the same path as another window is named with none of
-its edits compared, since wt tells windows apart by path; #261).
+its edits compared, since wt tells windows apart by path; #261). Its note
+says how to fix that: if it was moved, `git -C <main checkout> worktree
+repair <its new path> <this checkout's path>` records both paths (`git
+worktree repair` inside this checkout alone records only this one), and
+wt then compares each window as itself.
 From inside such a checkout, it reads itself (a worktree moved by hand,
 when its old path is gone, holds another checkout, or is left with no
 files but hidden ones such as a `.DS_Store`; never a locked one, whose
@@ -169,7 +173,7 @@ recognized only while that directory holds nothing but `.git` and hidden
 files the repository doesn't track (a `.DS_Store`); with any other file
 there, it reads as before, every file deleted. A main checkout whose files
 were all deleted without git can't be told from it and is named the same
-way. A worktree moved onto another worktree's old path is #261. Only when that can't be read
+way. A worktree moved onto another worktree's old path is #261, above. Only when that can't be read
 either (a branch at a missing object, no base, an unborn branch) are none of
 its edits compared, committed or not; when `git status` works but says it
 could not read some paths, only those are missing. The note says which. A worktree whose `.git`

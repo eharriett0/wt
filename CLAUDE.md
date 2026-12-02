@@ -187,7 +187,11 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `<common>/worktrees` naming no admin dir (`isAdminDir`) says so. ⚠ Known (#261): a worktree moved
   onto a SIBLING's old path is listed there as the sibling. From inside it
   (that path exactly as git gives it), that linked window is named with
-  none of its edits compared, and no entry is taken for this checkout:
+  none of its edits compared, its note saying how to repair it
+  (`repairAdvice`: if it was moved, `git -C <main> worktree repair <its
+  new path> <this path>`, after which each window reads as itself and the
+  overlap grades; never a removal, since it may have been deleted; owner
+  decision on #261: wt keeps telling windows apart by path), and no entry is taken for this checkout:
   windows are told apart by path, and two at one path read this
   checkout's ranges at the sibling's commit (round 7, a false HIGH; on
   v0.1.43 the sibling was taken for this window, a silent clear). Never
@@ -198,7 +202,8 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   there (`sharedPaths`, `gitx.HeadAt`: its branch, or a detached HEAD's
   commit for a window on no branch; asked of git, since a symlinked HEAD
   or a reftable stub says nothing read from the file, round 9); any other
-  there is named with none of its edits compared, and claims there go by
+  there is named with none of its edits compared (its note: if it was
+  moved, `git -C <main> worktree repair <its new path>`; #261), and claims there go by
   branch (round 8: keyed by path, the main checkout was graded at the
   other's commit, and after a repair the moved worktree was hidden from
   every window; round 9: a branch window at a detached owner's commit was
@@ -250,8 +255,10 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `.git/modules/<name>` is its own git dir but has a work tree
   (core.worktree), so its failures keep git's reason.
   Pinned by `TestUnreadWindow_namedEverywhere` (every surface, with a healthy
-  control), `TestScan_worktreeStates`, `TestWorktreeList_PrunableLockedVerbatim`
-  and `TestTouchedFiles_UnreadIsAnError`.
+  control), `TestScan_worktreeStates`, `TestWorktreeList_PrunableLockedVerbatim`,
+  `TestTouchedFiles_UnreadIsAnError` and, for #261's advice,
+  `TestScan_movedOntoSiblingsOldPath_repairAdvice` (the advised command,
+  run as given, makes the overlap grade) and `TestRepairAdvice`.
 - **A window's ranges are its OWN edits, in BASE line numbers (#29/#142/#184).**
   Diffed straight from base, a branch BEHIND base reads every line base inserted
   or modified after it forked as its own edit (it still holds the old text), so

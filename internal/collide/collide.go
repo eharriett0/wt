@@ -217,7 +217,7 @@ func Scan(c *config.Config) ([]Window, error) {
 		}(i, p)
 	}
 	wg.Wait()
-	sharedPaths(ws, refs, byWorktree, byBranch)
+	sharedPaths(ws, refs, byWorktree, byBranch, c.MainRoot)
 	readOwnEntry(c, ws, refs, byWorktree, byBranch, adminDir, listed)
 	return ws, nil
 }
@@ -370,7 +370,7 @@ func linksBack(gd, p string, listed map[string]bool) bool {
 // Claims there go by branch (round 9: both took the path's); the path's own
 // claim goes to the window on its branch, or, recorded on no branch, to the
 // one read there (round 10).
-func sharedPaths(ws []Window, refs []gitx.WorktreeRef, byWorktree, byBranch map[string]activework.Entry) {
+func sharedPaths(ws []Window, refs []gitx.WorktreeRef, byWorktree, byBranch map[string]activework.Entry, mainRoot string) {
 	at := map[string][]int{}
 	for i := range ws {
 		at[ws[i].Worktree] = append(at[ws[i].Worktree], i)
@@ -397,7 +397,8 @@ func sharedPaths(ws []Window, refs []gitx.WorktreeRef, byWorktree, byBranch map[
 			for _, i := range is {
 				owns := branch != "" && refs[i].Branch == branch || head != "" && refs[i].Branch == "" && refs[i].Head == head
 				if !ws[i].notOurs && (!owns || readHere >= 0) {
-					ws[i].Unread, ws[i].UnreadSome, ws[i].notOurs = "git lists another worktree at its path, and the .git there leads to that one", false, true
+					ws[i].Unread, ws[i].UnreadSome, ws[i].notOurs = "git lists another worktree at its path, and the .git there leads to that one"+
+						repairAdvice(mainRoot, ""), false, true
 				}
 				if !ws[i].notOurs {
 					readHere = i
@@ -530,6 +531,41 @@ func markUnread(w *Window, err error) {
 	}
 }
 
+// repairAdvice is the note's way out of #261's layouts, a window git lists
+// at a path where it no longer is: if it was moved (never if it was
+// deleted: no command here removes anything), `git worktree repair` from
+// the main checkout records where it is, and here too when this checkout
+// moved onto that path (here), and wt then reads and compares each window
+// as itself. `git worktree repair` run inside this checkout alone, as git
+// advises, leaves both windows listed here. Pure.
+func repairAdvice(mainRoot, here string) string {
+	git := "git worktree repair"
+	if mainRoot != "" {
+		git = "git -C " + shellArg(mainRoot) + " worktree repair"
+	}
+	cmd := git + " <its new path>"
+	if here != "" {
+		cmd += " " + shellArg(here)
+	}
+	return ". If it was moved, `" + cmd + "` records where it is, and wt then compares it"
+}
+
+// shellArg is p as one shell word: as is when it holds only characters no
+// shell reads specially, else single-quoted. Pure.
+func shellArg(p string) string {
+	safe := p != ""
+	for _, r := range p {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:@%,=", r)) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return p
+	}
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+}
+
 // gone reports whether path no longer exists (a symlink is followed). git
 // lists a worktree as prunable when it can't reach the worktree's .git file,
 // which a directory it may not enter causes too (measured, git 2.39): only
@@ -571,9 +607,12 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 	// a false block, and the per-turn banner dropped a real overlap). Not the
 	// main entry found elsewhere: from inside it, the holder rule below reads
 	// it (round 8).
+	// The note says how to repair it (#261: wt keeps telling windows apart
+	// by path, owner decision).
 	for i := range ws {
 		if ws[i].notOurs && ws[i].Unread != ErrMainElsewhere && ws[i].Worktree == root {
 			ws[i].Touched, ws[i].ReadAt, ws[i].CommitsUnread = nil, "", true
+			ws[i].Unread = "git lists it at this checkout's path: this checkout was moved by hand onto its old path" + repairAdvice(c.MainRoot, root)
 			return
 		}
 	}
