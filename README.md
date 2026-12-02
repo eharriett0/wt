@@ -160,7 +160,9 @@ this one), and a main checkout git lists by the directory holding its
 `.git` while the checkout is elsewhere (a symlinked `.git`), are read the
 same way: named, their commits compared, never the other checkout's files
 (one git lists at the same path as another window is named with none of
-its edits compared, since wt tells windows apart by path; #261).
+its edits compared, since wt tells windows apart by path; #261). Its note
+says what git's records show and points to "A worktree moved by hand",
+below.
 From inside such a checkout, it reads itself (a worktree moved by hand,
 when its old path is gone, holds another checkout, or is left with no
 files but hidden ones such as a `.DS_Store`; never a locked one, whose
@@ -169,7 +171,7 @@ recognized only while that directory holds nothing but `.git` and hidden
 files the repository doesn't track (a `.DS_Store`); with any other file
 there, it reads as before, every file deleted. A main checkout whose files
 were all deleted without git can't be told from it and is named the same
-way. A worktree moved onto another worktree's old path is #261. Only when that can't be read
+way. A worktree moved onto another worktree's old path is #261, above. Only when that can't be read
 either (a branch at a missing object, no base, an unborn branch) are none of
 its edits compared, committed or not; when `git status` works but says it
 could not read some paths, only those are missing. The note says which. A worktree whose `.git`
@@ -386,6 +388,37 @@ announcements written from the current checkout in the last day: they are no
 longer read, and their holds no longer gate `merge-pr`, so re-announce what
 still matters. Records wt reads back from the `coord_issue` mirror are not
 counted; the notice ends a day after the others were written.
+
+**A worktree moved by hand.** wt tells windows apart by path. When a worktree
+is moved without `git worktree move`, git keeps its old path, and a checkout
+moved onto another worktree's old path is listed there as that worktree: wt
+names that window, compares none of its edits, and points here. wt gives no
+command itself: the fix depends on what happened. From the main checkout (in a
+bare layout, the repository; under `--separate-git-dir`, the git dir), before
+any other `git worktree repair`:
+
+- **Moved:** run `git worktree repair` once with the new **absolute** path of
+  **every** worktree you moved. With one left out, its record still names a
+  path that is gone (and `git worktree prune` would remove it); a relative
+  path such as `.` is read from the main checkout.
+- **Deleted:** if a worktree's directory was deleted and another checkout now
+  sits at its old path, first remove the deleted worktree's record: the
+  directory under `<git common dir>/worktrees/` (`git rev-parse
+  --git-common-dir`) whose `gitdir` file names that path. Then repair the
+  moved ones.
+- **Copied:** a copy of a worktree is not a worktree of its own: given the
+  copy's path, `git worktree repair` moves the original's record to the copy.
+  Make a new one with `git worktree add` instead.
+- **Don't** run `git worktree repair` inside a moved checkout, or `git
+  worktree prune`, before the steps above: the first can attach the checkout
+  to another worktree's record, and the second drops the record of every
+  worktree whose recorded path is gone.
+- **Check the result:** `git worktree list` shows each checkout at its new
+  path and none as `prunable`, and `git -C <path> branch --show-current` shows
+  each checkout's own branch.
+- If the check fails, or an earlier repair already changed git's records,
+  don't repair further: save the checkout's changed files elsewhere, then
+  re-create the worktree with `git worktree add`.
 
 **Rollout.** Windows still running wt v0.1.33 or v0.1.34 behave as before until
 they are upgraded: v0.1.33 records no session and exempts itself from every hold

@@ -397,7 +397,8 @@ func sharedPaths(ws []Window, refs []gitx.WorktreeRef, byWorktree, byBranch map[
 			for _, i := range is {
 				owns := branch != "" && refs[i].Branch == branch || head != "" && refs[i].Branch == "" && refs[i].Head == head
 				if !ws[i].notOurs && (!owns || readHere >= 0) {
-					ws[i].Unread, ws[i].UnreadSome, ws[i].notOurs = "git lists another worktree at its path, and the .git there leads to that one", false, true
+					ws[i].Unread, ws[i].UnreadSome, ws[i].notOurs = "git lists another worktree at its path, and the .git there leads to that one"+
+						movedByHand, false, true
 				}
 				if !ws[i].notOurs {
 					readHere = i
@@ -530,6 +531,14 @@ func markUnread(w *Window, err error) {
 	}
 }
 
+// movedByHand points a #261 note at the README's steps for a worktree moved
+// by hand. No command is given: `git worktree repair` re-points checkouts
+// at leftover records, and every command the #261 reviews tried did harm in
+// some layout (a copy taken for a move, a chain of moves, a deleted
+// sibling, a relative path, a partial list): the steps and their pitfalls
+// are in the README.
+const movedByHand = ` (see "A worktree moved by hand" in wt's README)`
+
 // gone reports whether path no longer exists (a symlink is followed). git
 // lists a worktree as prunable when it can't reach the worktree's .git file,
 // which a directory it may not enter causes too (measured, git 2.39): only
@@ -571,9 +580,20 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 	// a false block, and the per-turn banner dropped a real overlap). Not the
 	// main entry found elsewhere: from inside it, the holder rule below reads
 	// it (round 8).
+	// The note says what git's records show, and where the steps are
+	// (#261, owner decisions: wt keeps telling windows apart by path, and
+	// gives no command: every repair command the reviews tried did harm in
+	// some layout).
 	for i := range ws {
 		if ws[i].notOurs && ws[i].Unread != ErrMainElsewhere && ws[i].Worktree == root {
 			ws[i].Touched, ws[i].ReadAt, ws[i].CommitsUnread = nil, "", true
+			ws[i].Unread = "git lists it at this checkout's path"
+			if gd, err := gitx.GitDir(); err == nil {
+				if rec, ok := adminWorktree(gd); ok {
+					ws[i].Unread += ", and this checkout's .git leads to git's record for " + rec
+				}
+			}
+			ws[i].Unread += movedByHand
 			return
 		}
 	}
