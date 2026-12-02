@@ -161,13 +161,8 @@ this one), and a main checkout git lists by the directory holding its
 same way: named, their commits compared, never the other checkout's files
 (one git lists at the same path as another window is named with none of
 its edits compared, since wt tells windows apart by path; #261). Its note
-says how to fix that: if worktrees were moved by hand, `git -C <main
-checkout> worktree repair <each moved worktree's new path>` records them
-all (`<main checkout>` is the repository's git dir in a bare,
-`--separate-git-dir` or submodule layout), and wt then compares each
-window as itself. Give it every moved worktree, not one or two: a partial
-repair can point a checkout at another worktree's record. Don't run `git
-worktree prune` first: it drops a moved worktree's record.
+says what git's records show and points to "A worktree moved by hand",
+below.
 From inside such a checkout, it reads itself (a worktree moved by hand,
 when its old path is gone, holds another checkout, or is left with no
 files but hidden ones such as a `.DS_Store`; never a locked one, whose
@@ -393,6 +388,30 @@ announcements written from the current checkout in the last day: they are no
 longer read, and their holds no longer gate `merge-pr`, so re-announce what
 still matters. Records wt reads back from the `coord_issue` mirror are not
 counted; the notice ends a day after the others were written.
+
+**A worktree moved by hand.** wt tells windows apart by path. When a worktree
+is moved without `git worktree move`, git keeps its old path, and a checkout
+moved onto another worktree's old path is listed there as that worktree: wt
+names that window, compares none of its edits, and points here. To put git's
+records right (wt gives no command itself: each fix depends on what happened):
+
+- **Moved:** from the main checkout (in a bare layout, the repository; under
+  `--separate-git-dir`, the git dir), run `git worktree repair` once with the
+  new **absolute** path of **every** worktree you moved. A partial list can
+  leave git pointing a checkout at another worktree's leftover record, and a
+  relative path such as `.` is read from the main checkout, not from where you
+  are.
+- **Deleted:** if a worktree's directory was deleted and another checkout now
+  sits at its old path, git still records the deleted one there, and `git
+  worktree repair` can point that checkout at it. Remove the deleted
+  worktree's record first: the directory under `<git common dir>/worktrees/`
+  (`git rev-parse --git-common-dir`) whose `gitdir` file names that path.
+  Removing it touches no checkout. Then repair the moved ones.
+- **Copied:** a copy of a worktree is not a worktree of its own: `git worktree
+  repair` given the copy's path moves the original's record to the copy. Make
+  a new one with `git worktree add` instead.
+- Don't run `git worktree prune` before repairing: it drops the record of
+  every worktree whose recorded path is gone, one you moved included.
 
 **Rollout.** Windows still running wt v0.1.33 or v0.1.34 behave as before until
 they are upgraded: v0.1.33 records no session and exempts itself from every hold

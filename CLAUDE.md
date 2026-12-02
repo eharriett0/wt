@@ -187,16 +187,17 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   `<common>/worktrees` naming no admin dir (`isAdminDir`) says so. ⚠ Known (#261): a worktree moved
   onto a SIBLING's old path is listed there as the sibling. From inside it
   (that path exactly as git gives it), that linked window is named with
-  none of its edits compared, its note saying how to repair it
-  (`repairAdvice`: `git -C <main> worktree repair <each moved worktree's
-  new path>`, and not `git worktree prune` first; owner decision on #261:
-  wt keeps telling windows apart by path). ⚠ It names NO path: every
-  one- or two-path command the #261 reviews tried went wrong somewhere (a
-  copy of a healthy or locked sibling: the sibling's record moved to the
-  copy and a real overlap read clear; a chain of moves: git re-pointed a
-  third checkout at a stale record; after git's own repair inside, the
-  named window could be the moved one; a main checkout has no record).
-  No entry is taken for this checkout:
+  none of its edits compared; its note says what git's records show (the
+  path this checkout's own admin record names) and points to the README's
+  "A worktree moved by hand" (`movedByHand`; owner decisions on #261: wt
+  keeps telling windows apart by path, and gives NO repair command). ⚠ Every
+  command the #261 reviews tried did harm somewhere, because `git worktree
+  repair` re-points checkouts at leftover records: a copy of a healthy or
+  locked sibling (its record moved to the copy, a real overlap read clear),
+  a chain of moves (a third checkout re-pointed), a deleted sibling (this
+  checkout put on its branch), a relative path (`.` read from the main
+  checkout), a partial list. The README's steps are tested by following
+  them. No entry is taken for this checkout:
   windows are told apart by path, and two at one path read this
   checkout's ranges at the sibling's commit (round 7, a false HIGH; on
   v0.1.43 the sibling was taken for this window, a silent clear). Never
@@ -207,10 +208,10 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   there (`sharedPaths`, `gitx.HeadAt`: its branch, or a detached HEAD's
   commit for a window on no branch; asked of git, since a symlinked HEAD
   or a reftable stub says nothing read from the file, round 9); any other
-  there is named with none of its edits compared (its note: the same
-  `repairAdvice`; git 2.39's repair inside also rewrites this checkout's
-  .git to whichever admin dir it reached last, by directory order, so the
-  window named can be either; #261 review), and claims there go by
+  there is named with none of its edits compared (its note points to the
+  README too, `movedByHand`; after git's own repair inside, which also
+  rewrites this checkout's .git to whichever admin dir it reached last,
+  the window named can be either; #261 review), and claims there go by
   branch (round 8: keyed by path, the main checkout was graded at the
   other's commit, and after a repair the moved worktree was hidden from
   every window; round 9: a branch window at a detached owner's commit was
@@ -263,11 +264,11 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   (core.worktree), so its failures keep git's reason.
   Pinned by `TestUnreadWindow_namedEverywhere` (every surface, with a healthy
   control), `TestScan_worktreeStates`, `TestWorktreeList_PrunableLockedVerbatim`,
-  `TestTouchedFiles_UnreadIsAnError` and, for #261's advice,
-  `TestScan_movedOntoSiblingsOldPath_repairAdvice` (the advice followed
-  makes the overlap grade: one move, after git's own repair inside, a
-  chain of three; a copy keeps the real sibling's collision) and
-  `TestRepairAdvice`.
+  `TestTouchedFiles_UnreadIsAnError` and, for #261,
+  `TestScan_movedOntoSiblingsOldPath_readmeSteps` (the README's steps
+  followed make the overlap grade HIGH: one move, after git's own repair
+  inside, a chain of three, a deleted sibling; a copy keeps the real
+  sibling's collision; a worktree moved alone gets no note).
 - **A window's ranges are its OWN edits, in BASE line numbers (#29/#142/#184).**
   Diffed straight from base, a branch BEHIND base reads every line base inserted
   or modified after it forked as its own edit (it still holds the old text), so
