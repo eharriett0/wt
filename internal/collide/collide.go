@@ -590,7 +590,7 @@ func readOwnEntry(c *config.Config, ws []Window, refs []gitx.WorktreeRef, byWork
 			ws[i].Unread = "git lists it at this checkout's path"
 			if gd, err := gitx.GitDir(); err == nil {
 				if rec, ok := adminWorktree(gd); ok {
-					ws[i].Unread += ", and this checkout's own record names " + rec
+					ws[i].Unread += ", and this checkout's .git leads to git's record for " + rec
 				}
 			}
 			ws[i].Unread += movedByHand

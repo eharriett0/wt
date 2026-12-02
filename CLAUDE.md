@@ -188,7 +188,8 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   onto a SIBLING's old path is listed there as the sibling. From inside it
   (that path exactly as git gives it), that linked window is named with
   none of its edits compared; its note says what git's records show (the
-  path this checkout's own admin record names) and points to the README's
+  path git's record that this checkout's .git leads to names: for a move
+  its old path, for a copy the original's) and points to the README's
   "A worktree moved by hand" (`movedByHand`; owner decisions on #261: wt
   keeps telling windows apart by path, and gives NO repair command). ⚠ Every
   command the #261 reviews tried did harm somewhere, because `git worktree
@@ -196,8 +197,12 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   locked sibling (its record moved to the copy, a real overlap read clear),
   a chain of moves (a third checkout re-pointed), a deleted sibling (this
   checkout put on its branch), a relative path (`.` read from the main
-  checkout), a partial list. The README's steps are tested by following
-  them. No entry is taken for this checkout:
+  checkout), a partial list. The README's steps hold from a CLEAN state
+  (before any other repair) and end with a check (`git worktree list`:
+  each checkout at its new path, none prunable; each on its own branch)
+  and a fallback (save the files, `git worktree add` afresh): after git's
+  own repair inside, which record a checkout is attached to depends on
+  directory order, and no recipe is safe (round 4). No entry is taken for this checkout:
   windows are told apart by path, and two at one path read this
   checkout's ranges at the sibling's commit (round 7, a false HIGH; on
   v0.1.43 the sibling was taken for this window, a silent clear). Never
@@ -266,9 +271,11 @@ docs live in [README.md](README.md); this file is for working *on* wt.
   control), `TestScan_worktreeStates`, `TestWorktreeList_PrunableLockedVerbatim`,
   `TestTouchedFiles_UnreadIsAnError` and, for #261,
   `TestScan_movedOntoSiblingsOldPath_readmeSteps` (the README's steps
-  followed make the overlap grade HIGH: one move, after git's own repair
-  inside, a chain of three, a deleted sibling; a copy keeps the real
-  sibling's collision; a worktree moved alone gets no note).
+  followed from a clean state pass its check and make the overlap grade
+  HIGH: one move, a chain of three, a deleted sibling, its record found
+  by the README's rule; after git's own repair inside, the note still
+  points there; a copy keeps the real sibling's collision; a worktree
+  moved alone gets no note).
 - **A window's ranges are its OWN edits, in BASE line numbers (#29/#142/#184).**
   Diffed straight from base, a branch BEHIND base reads every line base inserted
   or modified after it forked as its own edit (it still holds the old text), so

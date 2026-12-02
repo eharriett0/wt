@@ -392,26 +392,33 @@ counted; the notice ends a day after the others were written.
 **A worktree moved by hand.** wt tells windows apart by path. When a worktree
 is moved without `git worktree move`, git keeps its old path, and a checkout
 moved onto another worktree's old path is listed there as that worktree: wt
-names that window, compares none of its edits, and points here. To put git's
-records right (wt gives no command itself: each fix depends on what happened):
+names that window, compares none of its edits, and points here. wt gives no
+command itself: the fix depends on what happened. From the main checkout (in a
+bare layout, the repository; under `--separate-git-dir`, the git dir), before
+any other `git worktree repair`:
 
-- **Moved:** from the main checkout (in a bare layout, the repository; under
-  `--separate-git-dir`, the git dir), run `git worktree repair` once with the
-  new **absolute** path of **every** worktree you moved. A partial list can
-  leave git pointing a checkout at another worktree's leftover record, and a
-  relative path such as `.` is read from the main checkout, not from where you
-  are.
+- **Moved:** run `git worktree repair` once with the new **absolute** path of
+  **every** worktree you moved. With one left out, its record still names a
+  path that is gone (and `git worktree prune` would remove it); a relative
+  path such as `.` is read from the main checkout.
 - **Deleted:** if a worktree's directory was deleted and another checkout now
-  sits at its old path, git still records the deleted one there, and `git
-  worktree repair` can point that checkout at it. Remove the deleted
-  worktree's record first: the directory under `<git common dir>/worktrees/`
-  (`git rev-parse --git-common-dir`) whose `gitdir` file names that path.
-  Removing it touches no checkout. Then repair the moved ones.
-- **Copied:** a copy of a worktree is not a worktree of its own: `git worktree
-  repair` given the copy's path moves the original's record to the copy. Make
-  a new one with `git worktree add` instead.
-- Don't run `git worktree prune` before repairing: it drops the record of
-  every worktree whose recorded path is gone, one you moved included.
+  sits at its old path, first remove the deleted worktree's record: the
+  directory under `<git common dir>/worktrees/` (`git rev-parse
+  --git-common-dir`) whose `gitdir` file names that path. Then repair the
+  moved ones.
+- **Copied:** a copy of a worktree is not a worktree of its own: given the
+  copy's path, `git worktree repair` moves the original's record to the copy.
+  Make a new one with `git worktree add` instead.
+- **Don't** run `git worktree repair` inside a moved checkout, or `git
+  worktree prune`, before the steps above: the first can attach the checkout
+  to another worktree's record, and the second drops the record of every
+  worktree whose recorded path is gone.
+- **Check the result:** `git worktree list` shows each checkout at its new
+  path and none as `prunable`, and `git -C <path> branch --show-current` shows
+  each checkout's own branch.
+- If the check fails, or an earlier repair already changed git's records,
+  don't repair further: save the checkout's changed files elsewhere, then
+  re-create the worktree with `git worktree add`.
 
 **Rollout.** Windows still running wt v0.1.33 or v0.1.34 behave as before until
 they are upgraded: v0.1.33 records no session and exempts itself from every hold
