@@ -161,10 +161,15 @@ this one), and a main checkout git lists by the directory holding its
 same way: named, their commits compared, never the other checkout's files
 (one git lists at the same path as another window is named with none of
 its edits compared, since wt tells windows apart by path; #261). Its note
-says how to fix that: if it was moved, `git -C <main checkout> worktree
-repair <its new path> <this checkout's path>` records both paths (`git
-worktree repair` inside this checkout alone records only this one), and
-wt then compares each window as itself.
+says how to fix that when this checkout was moved there: if the other was
+moved too, `git -C <main checkout> worktree repair <its new path> <this
+checkout's path>` records both paths (`<main checkout>` is the repository
+itself in a bare layout), and wt then compares each window as itself.
+Don't run `git worktree prune` before that: it removes this checkout's
+record. When this checkout looks like a copy of a worktree that is still
+there, the note says so and suggests no command. After `git worktree
+repair` run inside this checkout alone, git may list both at one path;
+then the note asks for each moved worktree's new path.
 From inside such a checkout, it reads itself (a worktree moved by hand,
 when its old path is gone, holds another checkout, or is left with no
 files but hidden ones such as a `.DS_Store`; never a locked one, whose
